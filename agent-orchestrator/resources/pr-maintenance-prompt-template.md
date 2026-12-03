@@ -14,6 +14,7 @@ Resolve the following PR health issues, processing them ONE AT A TIME in the ord
 - PR #456: failed deployment in environment "preview" (deployment <id>, ref <ref>, sha <sha>)
 - PR #456: human feedback - issue comment by <author> at <timestamp>: "<body_preview>" (url <url>)
 - PR #456: human feedback - review <state> by <author> at <timestamp>: "<body_preview>" (url <url>)
+- PR #456: human feedback - inline review comment by <author> at <timestamp> on <path>:<line>: "<body_preview>" (url <url>)
 >
 
 Human-feedback items always target the EXISTING PR branch shown in the item (`headRefName`) - never open a new PR for feedback and never force-push or rewrite the branch. If the feedback is a question, a product/architecture decision, or ambiguous, escalate it with the comment/review context instead of guessing.
@@ -50,6 +51,7 @@ For each item:
 - Commit fixes with clear messages describing the resolution
 - Do not modify the base branch (e.g., main) directly
 - Do not merge or close any PR - only push fixes to PR branches
+- If you post any comment on a PR, it MUST end with the HTML marker `<!-- agent-orchestrator -->` on its own last line, so the orchestrator's feedback detector does not treat your comments as human feedback
 
 ## Worktree Rules
 - Work inside `.worktrees/pr-<number>` inside the repo (add `.worktrees/` to `.git/info/exclude` if not already present)

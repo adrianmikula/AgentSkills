@@ -35,6 +35,7 @@ gh auth status &> /dev/null || {
 STATE_FILE=".orchestrator-state.json"
 PROCESSED_FILE=".processed-issues.txt"
 PR_HEALTH_FILE=".pr-health.json"
+PR_FEEDBACK_FILE=".pr-feedback.json"
 # Snapshot of the last-seen issue set, used for delta detection
 # (new / changed / closed) instead of an ever-growing processed list.
 SNAPSHOT_FILE=".issue-snapshot.json"
@@ -98,6 +99,7 @@ echo "State file: $STATE_FILE"
 echo "Processed issues file: $PROCESSED_FILE"
 echo "Issue snapshot file: $SNAPSHOT_FILE"
 echo "PR health file: $PR_HEALTH_FILE"
+echo "PR feedback file: $PR_FEEDBACK_FILE"
 echo "Press Ctrl+C to stop"
 echo ""
 
@@ -192,6 +194,32 @@ while true; do
             fi
         else
             echo "Warning: check-pr-health.sh not found or not executable in $SCRIPT_DIR"
+        fi
+
+        # Poll PR feedback (new human comments, reviews, and inline review
+        # comments) on the same cadence as PR health
+        if [ -x "$SCRIPT_DIR/check-pr-feedback.sh" ]; then
+            # Write to a temp file first; a failed check must not be
+            # indistinguishable from "no PR feedback".
+            if "$SCRIPT_DIR/check-pr-feedback.sh" "$OWNER" "$REPO" "$STATE_FILE" > "$PR_FEEDBACK_FILE.tmp" 2>/dev/null \
+                && jq -e 'type == "object"' > /dev/null < "$PR_FEEDBACK_FILE.tmp"; then
+                mv "$PR_FEEDBACK_FILE.tmp" "$PR_FEEDBACK_FILE"
+            else
+                rm -f "$PR_FEEDBACK_FILE.tmp"
+                echo "Warning: PR feedback check failed; keeping previous $PR_FEEDBACK_FILE"
+            fi
+            if [ -f "$PR_FEEDBACK_FILE" ]; then
+                FB_COMMENT_COUNT=$(jq '.issue_comments | length' "$PR_FEEDBACK_FILE" 2>/dev/null || echo 0)
+                FB_REVIEW_COUNT=$(jq '.reviews | length' "$PR_FEEDBACK_FILE" 2>/dev/null || echo 0)
+                FB_RC_COUNT=$(jq '.review_comments | length' "$PR_FEEDBACK_FILE" 2>/dev/null || echo 0)
+                echo "PR feedback: $FB_COMMENT_COUNT comments, $FB_REVIEW_COUNT reviews, $FB_RC_COUNT inline review comments"
+                if [ "$((FB_COMMENT_COUNT + FB_REVIEW_COUNT + FB_RC_COUNT))" -gt 0 ]; then
+                    echo "PR feedback detected - see $PR_FEEDBACK_FILE"
+                    echo "TODO: Route feedback items to a follow-up agent on the SAME PR branch (see pr-maintenance-prompt-template.md); at most one maintenance/follow-up agent at a time"
+                fi
+            fi
+        else
+            echo "Warning: check-pr-feedback.sh not found or not executable in $SCRIPT_DIR"
         fi
         LAST_PR_POLL=$NOW
         jq --arg time "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '.last_pr_health_poll = $time' "$STATE_FILE" > "$STATE_FILE.tmp" && mv "$STATE_FILE.tmp" "$STATE_FILE"
