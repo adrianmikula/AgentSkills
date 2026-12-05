@@ -1,7 +1,7 @@
 ---
 name: build-roblox-game
-description: Scaffold and build Roblox games with roblox-ts, Rojo, Wally, Knit, Roact, TestEZ/Lune, Selene/Luau-lsp, and Open Cloud asset/publishing workflows. Use when creating a new Roblox experience, converting a game design into a repo-ready vertical slice, debugging Roblox/roblox-ts startup or networking issues, setting up agent-friendly verification, or auditing assets/place files before publish.
-version: 1.0.0
+description: Scaffold and build Roblox games with roblox-ts, Rojo, Wally, Knit, Roact, TestEZ/Lune, Selene/Luau-lsp, and Open Cloud asset/publishing workflows. Use when creating a new Roblox experience, converting a game design into a repo-ready vertical slice, debugging Roblox/roblox-ts startup or networking issues, debugging Roblox Studio/Player runtime issues on Linux (Vinegar/Sober), setting up agent-friendly verification, or auditing assets/place files before publish.
+version: 1.1.0
 ---
 
 # Build Roblox Game
@@ -75,6 +75,7 @@ Minimum verification for code changes:
 - Relevant docs/checklists are updated.
 - No secrets, generated files, or managed package directories are changed.
 - Studio playtest is performed for runtime-visible changes when feasible.
+- Security scans pass before publish: CLI source scan (`audit:security` or equivalent) and a Studio/place-file backdoor scan, per `resources/security-scanning.md`.
 
 Publishing assets or places is production-impacting. Require explicit human approval and follow `resources/assets-and-publishing.md`.
 
@@ -89,6 +90,7 @@ Load only the resources needed for the current phase:
 | Knit lifecycle, remotes, services/controllers, Roact, persistence, performance | `resources/roblox-ts-patterns.md` |
 | Lune/TestEZ setup, mocks, flaky-test prevention, verification ladder | `resources/testing-and-verification.md` |
 | Asset registries, permissions, Open Cloud publishing, place-file audits | `resources/assets-and-publishing.md` |
+| Security scanning: CLI source scanners (luau-lens, Plut, onyx-scan) and Studio anti-backdoor plugins | `resources/security-scanning.md` |
 | Symptom-to-cause debugging for common Roblox/roblox-ts failures | `resources/troubleshooting.md` |
 | Copyable config/source/doc templates | `resources/templates/` |
 

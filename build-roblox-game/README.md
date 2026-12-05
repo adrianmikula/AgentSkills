@@ -9,7 +9,7 @@ A skill for scaffolding and building Roblox games with `roblox-ts`, Rojo, Wally,
 - Knit lifecycle, remote/event safety, server authority, Roact UI, persistence, spawning, and performance patterns.
 - Lune/Jest-style unit testing, mocks, flaky-test prevention, and Studio verification.
 - Asset registries, ownership/permission audits, place-file checks, and safe Open Cloud publishing.
-- A symptom-first troubleshooting guide for common startup, networking, UI, physics, test, and asset failures.
+- A symptom-first troubleshooting guide for common startup, networking, UI, physics, test, asset, and Linux runtime failures.
 
 ## Resources
 

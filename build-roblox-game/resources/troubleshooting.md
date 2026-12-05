@@ -2,6 +2,63 @@
 
 Use this resource when diagnosing Roblox/`roblox-ts`/Rojo/Knit/Roact/TestEZ failures. Match the symptom first, then verify the root cause before changing code.
 
+## Linux runtime environments (Vinegar/Sober)
+
+On Debian and other Linux desktops, identify which runtime is in use before debugging:
+
+- **Vinegar** runs Roblox Studio through Wine/Kombucha. Use it for Studio editing, Rojo sync checks, and Studio playtests. Prefer the Flathub Flatpak (`org.vinegarhq.Vinegar`) unless the project intentionally builds from source or uses a distro package.
+- **Sober** runs the Roblox Player/Android runtime, not Studio. Use it for playing or smoke-testing published experiences, not for editing, Rojo, or Studio-only workflows. It is Flathub-only (`org.vinegarhq.Sober`) and closed-source.
+
+Common locations:
+
+| Runtime | Typical install | Config/data |
+|---|---|---|
+| Vinegar Flatpak | `flatpak install flathub org.vinegarhq.Vinegar` | `~/.var/app/org.vinegarhq.Vinegar/{config,data}/vinegar` |
+| Vinegar native/source | `make && sudo make install` or distro package | `~/.config/vinegar`, `~/.local/share/vinegar` |
+| Sober Flatpak | `flatpak install flathub org.vinegarhq.Sober` | `~/.var/app/org.vinegarhq.Sober/config/sober` |
+
+On Debian, install Flatpak first if it is missing, then add Flathub before installing either runtime.
+
+### Vinegar: `setup: registry: bufio.Scanner: token too long`
+
+**Symptom:** Vinegar fails during setup before Studio opens with `setup: registry: bufio.Scanner: token too long`.
+
+**Cause:** Vinegar parses the Wine prefix registry files (`prefixes/studio/user.reg` and `system.reg`) before launch. The bundled `sewnie/wine` parser historically used `bufio.Scanner`, which rejects tokens/lines over Go's 64 KiB default limit. Roblox Studio stores large values under `HKCU\Software\Roblox\RobloxStudio`; confirmed offenders include `rbxCommandHistory` (Studio Command Bar history, not shell history) and `RobloxAutocompleteWeights`.
+
+**Checks:**
+
+```bash
+awk 'length($0) > 65000 { print FILENAME ":" FNR ":" length($0) }' \
+  ~/.var/app/org.vinegarhq.Vinegar/data/vinegar/prefixes/studio/user.reg \
+  ~/.var/app/org.vinegarhq.Vinegar/data/vinegar/prefixes/studio/system.reg
+```
+
+For native installs, use `~/.local/share/vinegar/prefixes/studio/` instead.
+
+**Fix pattern:**
+
+1. Close Vinegar and Studio completely; do not edit registry files while `wineserver` may rewrite them on exit.
+2. Identify the long line. If it is `rbxCommandHistory`, clear only that value using the prefix's Wine binary:
+
+```bash
+DATA="$HOME/.var/app/org.vinegarhq.Vinegar/data/vinegar"
+export WINEPREFIX="$DATA/prefixes/studio"
+WINE="$DATA/kombucha/bin/wine64"
+[ -x "$WINE" ] || WINE="$DATA/kombucha/bin/wine"
+"$WINE" reg delete 'HKCU\Software\Roblox\RobloxStudio' /v rbxCommandHistory /f
+```
+
+3. If the long line is `RobloxAutocompleteWeights`, reset it to `{}` or remove the value; Studio can recreate it.
+4. If the offender is unknown or the prefix is already unhealthy, reset the Studio prefix from Vinegar settings or remove `prefixes/studio`. Also inspect `settings.reg` in the Vinegar data dir (`~/.var/app/org.vinegarhq.Vinegar/data/vinegar/settings.reg` for Flatpak, `~/.local/share/vinegar/settings.reg` for native installs) because Vinegar restores Studio registry settings into a new prefix and can restore the same oversized value.
+5. Prefer updating Vinegar once a release contains the fixed `sewnie/wine` parser; until then this can recur whenever Studio writes another >64 KiB registry line.
+
+### Vinegar/Sober general checks
+
+- Run `flatpak update` before deep debugging; many Linux runtime failures are stale Flatpak/runtime issues.
+- Do not mix system Wine with Vinegar's Kombucha prefix unless intentionally testing; Vinegar manages its own Wine build under `data/vinegar/kombucha*`.
+- For Sober, check CPU SSE4.1/SSE4.2 support, Vulkan/OpenGL ES capability, Flatpak permissions, and that the requested Roblox APK version matches Sober's expected version. `use_opengl = true` in `~/.var/app/org.vinegarhq.Sober/config/sober/config.json` is the documented fallback when Vulkan fails.
+- Collect runtime version, install method (Flatpak/source), distro, GPU/driver, and latest logs before escalating; file issues upstream rather than patching the runtime locally.
+
 ## Startup and lifecycle failures
 
 ### Infinite yield waiting for a framework folder/service
