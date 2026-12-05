@@ -288,6 +288,34 @@ Use this resource when diagnosing Roblox/`roblox-ts`/Rojo/Knit/Roact/TestEZ fail
 - Use a consistent env loader.
 - Fail fast with the variable name, never the value.
 
+## Hidden payloads and injection
+
+### Place scans clean but injected behavior still appears
+
+**Symptoms:**
+
+- Script-source scans (`require(<id>)`, `loadstring`, `GetObjects`, `LoadAsset`, webhook URLs) come back clean, but the place still shows injected UI (fake dialogs, purchase prompts, kick/teleport behavior) or loads remote assets at runtime.
+- The payload is not in `LuaSourceContainer.Source` at all — it lives in ordinary instance properties.
+
+**Where payloads hide:**
+
+- GUI text properties: `TextLabel.Text`, `TextButton.Text`, `TextBox.Text`. A benign-looking "Credits"/label element can carry an `rbxassetid://` URL or an encoded blob that a script later consumes.
+- Attributes and value objects: `Instance:GetAttributes()`, `StringValue.Value`, and numeric values used as data.
+- Unreferenced subtrees inside third-party models — junk folders (`Credits`, `Runtime`, `FX*`/`VFX*`-style generated content) that no game code references are the most common backdoor carriers. Treat them as hostile until proven otherwise; deleting the subtree is usually safer than sanitizing it.
+- `StreamingEnabled` places: streamed-out instances may be absent during scans. Audit the saved place file or disable streaming while scanning.
+
+**Obfuscation patterns to recognize:**
+
+- Scripts that read an attribute or GUI text, transform it (`string.reverse`, `string.char`, byte arithmetic, base64), and write it into another property or `loadstring` — the payload never appears literally in source.
+- Code pushed far to the right of a line (hundreds of spaces) so it is invisible without horizontal scrolling.
+- Strings assembled from pieces (`"re" .. "quire"`, `("gnirtsdaol"):reverse()`).
+
+**Fix pattern:**
+
+- Do not rely on script-source scans alone. Scan every string-bearing surface: GUI `Text`, `Value` on value objects, attributes, and script source.
+- For third-party debris, delete the whole unreferenced subtree rather than trying to clean it.
+- After cleanup, re-run the scan and Play Solo. If the behavior persists, the trigger script is elsewhere — widen the scan to instance names, attributes, and non-script properties before assuming the place is clean.
+
 ## When to escalate
 
 Escalate to a human when:

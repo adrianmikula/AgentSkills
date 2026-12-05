@@ -165,4 +165,5 @@ For player data:
 - Rate-limit expensive actions and validate range/type/ownership.
 - Do not expose server-only modules through `ReplicatedStorage`.
 - Do not put secrets, API keys, or sensitive place IDs in client-visible code unless they are intentionally public.
+- Audit payload surfaces beyond script source: GUI text, attributes, and value objects can carry injected asset URLs or encoded code that script-only scans miss.
 - Sanitize text displayed to other players where the platform allows rich text.

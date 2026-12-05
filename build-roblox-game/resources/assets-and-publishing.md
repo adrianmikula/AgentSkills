@@ -69,8 +69,10 @@ A useful split:
 Place files can contain objects not represented in source control. Audit them before publish:
 
 - Scan instance properties that accept asset IDs.
-- Scan attributes and string values for embedded `rbxassetid://` literals.
+- Scan GUI text properties (`TextLabel.Text`, `TextButton.Text`, `TextBox.Text`), attributes, `StringValue.Value`, and other string-bearing properties for embedded `rbxassetid://` literals or encoded payloads — injected asset URLs routinely hide outside script source.
 - Scan script source for dynamically loaded asset IDs and injection-prone calls.
+- Treat unreferenced subtrees inside third-party models (e.g., `Credits`, `Runtime`, `FX*`/`VFX*`-style generated folders) as hostile until proven safe; deleting the subtree is usually safer than sanitizing it.
+- On `StreamingEnabled` places, streamed-out instances may be missing during scans — audit the saved place file or disable streaming while scanning.
 - Ignore plugin-only UI containers when they cannot ship with the place.
 - Distinguish Roblox-owned/default assets from third-party assets.
 
