@@ -1,0 +1,5 @@
+{
+  "name": "build-roblox-game",
+  "description": "Scaffold and build Roblox games with roblox-ts, Rojo, Wally, Knit, Roact, TestEZ/Lune, Selene/Luau-lsp, and Open Cloud asset/publishing workflows.",
+  "version": "1.0.0"
+}

@@ -14,6 +14,7 @@ A collection of Claude plugins and skills for AI-assisted security, outreach, an
 | **Optimise Agentic Coding** | Analyze a code repository and apply 5-layer debugging infrastructure: structured logger, MCP server config, agent-specific workflow instructions, framework debug mode, and env var documentation. Supports Next.js, Rails, Django, Express, Java/Kotlin, Rust, and .NET stacks via per-stack resource files. |
 | **Build WordPress Plugin** | Generate a complete WordPress plugin codebase from a plain-English description. Produces free (.org-clean) and premium ZIPs from one monorepo with zero telemetry violations. |
 | **Business Idea Incubator** | Validate, refine, and implement business ideas through multidisciplinary coaching across 11 disciplines. Tracks progress and surfaces blind spots. |
+| **Build Roblox Game** | Scaffold and build Roblox games with roblox-ts, Rojo, Wally, Knit, Roact, TestEZ/Lune, and Open Cloud-aware asset/publishing workflows. |
 
 ## Installation
 
