@@ -1,0 +1,30 @@
+# Agent Instructions
+
+If you are an AI agent working in this repository, follow these guidelines.
+
+## Project
+
+- Stack: roblox-ts (TypeScript → Luau), Rojo, Wally, Knit, Roact, TestEZ/Lune, Selene/Luau-lsp.
+- Entry docs: `README.md`, `SETUP.md`, `docs/codebase/ARCHITECTURE.md`, `COMMANDS.md`.
+- Source layout: `src/client`, `src/server`, `src/shared`, `lune/`, `assets/`, `scripts/`.
+- Environment: copy `.env.example` to `.env`; never commit `.env`.
+
+## Rules
+
+- GitHub issues are the source of truth for requested work.
+- Use worktrees or branches for non-trivial changes; do not touch unrelated user work.
+- Server is authoritative for gameplay state; client renders and requests intent.
+- No yielding calls inside framework init hooks.
+- No silent fallbacks; log and route errors.
+- Do not hand-edit generated/package directories.
+- Do not commit, push, publish, or run destructive commands without explicit human approval.
+- For critical logic, consult the `upstream-reference` skill before inventing patterns.
+
+## Verification
+
+Before finishing code changes:
+
+- `npm run build`
+- `npm run test`
+- lint/typecheck touched Luau files where applicable
+- update `COMMANDS.md` or `docs/COMMON_ISSUES.md` if workflows/issues changed

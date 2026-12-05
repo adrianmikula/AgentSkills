@@ -1,0 +1,29 @@
+# Common Issues
+
+Recurring error patterns, root causes, and fixes. Add entries when a recurring issue is resolved.
+
+## Template
+
+### Symptom title
+
+**Symptoms:** what the user/agent sees.
+
+**Root cause:** why it happens.
+
+**Fix:** concrete steps.
+
+**Prevention:** how to avoid recurrence.
+
+**Related docs/issues:** links or file paths.
+
+## Example placeholder
+
+### Framework startup hangs or infinite yield
+
+**Symptoms:** client waits forever for a service/folder or Studio reports an infinite yield.
+
+**Root cause:** client/framework start raced server initialization, or init code yielded on network/asset/DataStore work.
+
+**Fix:** wait for the required replicated marker before client start; move yielding work out of init hooks into spawned post-start tasks.
+
+**Prevention:** document lifecycle rules in `docs/standards/code-review-checklist.md`.

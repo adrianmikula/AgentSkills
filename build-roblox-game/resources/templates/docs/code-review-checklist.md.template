@@ -1,0 +1,40 @@
+# Code Review Checklist
+
+Use this checklist before merging Roblox game changes.
+
+## Architecture
+
+- [ ] Server owns authoritative state.
+- [ ] Client only renders, predicts safely, and requests intent.
+- [ ] Shared code contains types/config/pure utilities only.
+- [ ] New modules have a clear responsibility and tests where practical.
+
+## Lifecycle and networking
+
+- [ ] No yielding calls inside framework init hooks.
+- [ ] Client waits for required replicated state before framework start.
+- [ ] Remote signals connect after the framework start promise resolves.
+- [ ] Every remote argument is validated server-side.
+- [ ] Remote payloads are serializable DTOs, not `Map`/`Set`/instances/functions.
+
+## Cleanup and errors
+
+- [ ] Events/connections/timers are disconnected or cleared.
+- [ ] Spawned entities/models have explicit cleanup ownership.
+- [ ] Errors are logged with context; no silent fallback paths.
+- [ ] Per-entity failures do not stall the whole loop.
+
+## Assets and publishing
+
+- [ ] Asset IDs come from registries.
+- [ ] IDs are valid, nonzero, correct type, and ownership-verified.
+- [ ] No secrets or `.env` values are committed.
+- [ ] Publishing/place upload has explicit human approval.
+
+## Verification
+
+- [ ] `npm run build` passes.
+- [ ] `npm run test` passes.
+- [ ] Lint/typecheck touched Luau files where applicable.
+- [ ] Studio playtest or manual checklist completed for runtime-visible changes.
+- [ ] Docs updated when commands, architecture, or recurring issues changed.

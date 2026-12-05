@@ -99,6 +99,12 @@
       "source": "./upstream-reference",
       "description": "Before designing or auditing critical logic flows (payments, state machines, auth, scheduling, webhooks, sync, retries, idempotency), find mature upstream implementations and align design and tests with their documented contract. Includes a verify mode that audits existing code against an upstream contract.",
       "version": "1.0.0"
+    },
+    {
+      "name": "build-roblox-game",
+      "source": "./build-roblox-game",
+      "description": "Scaffold and build Roblox games with roblox-ts, Rojo, Wally, Knit, Roact, TestEZ/Lune, Selene/Luau-lsp, and Open Cloud asset/publishing workflows. Includes project templates, agent verification loops, lifecycle/networking patterns, testing guidance, asset audits, and troubleshooting.",
+      "version": "1.1.0"
     }
   ]
 }

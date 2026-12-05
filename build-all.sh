@@ -15,6 +15,7 @@ SKILL_DIRS=(
   "progress-unblocker"
   "focus-optimiser"
   "upstream-reference"
+  "build-roblox-game"
 )
 
 echo "=== Validating plugin manifests ==="

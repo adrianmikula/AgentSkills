@@ -1,0 +1,14 @@
+node_modules
+out
+Packages/_Index
+DevPackages/_Index
+lune_packages
+__pycache__/
+*.pyc
+*.pyo
+.env
+.orchestrator-state.json
+.orchestrator-events.log
+.processed-issues.txt
+.pr-health.json
+.worktrees/
