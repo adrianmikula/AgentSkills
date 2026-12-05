@@ -69,6 +69,34 @@ List open pull requests that have not yet been reviewed by the PR-review subagen
 - GitHub CLI (`gh`) installed and authenticated
 - `jq` installed
 
+### check-pr-feedback.sh
+Check open pull requests for new human feedback: issue comments, PR reviews, and inline PR review comments submitted since the last poll. Read-only (GitHub API GETs only). Poll on the same cadence as PR health (every 5 minutes by default; `long-running-orchestrator.sh` writes results to `.pr-feedback.json`).
+
+**Usage:**
+```bash
+./check-pr-feedback.sh <owner> <repo> [state-file]
+```
+
+**Example:**
+```bash
+./check-pr-feedback.sh adrianmikula AgentSkills .orchestrator-state.json
+```
+
+**Output:** JSON object with three arrays: `issue_comments`, `reviews`, and `review_comments` (all empty when there is no new feedback). Each entry includes `pr_number`, `pr_title`, `headRefName`, author, timestamp, URL, and a short `body_preview`; `review_comments` entries also include `path`, `line`, `review_id`, and a `diff_hunk_preview` so a follow-up agent can act on the inline comment directly.
+
+**Requirements:**
+- GitHub CLI (`gh`) installed and authenticated
+- `jq` installed
+
+**Notes:**
+- Bot authors are excluded (`user.type == "Bot"` or login ending in `[bot]`); PENDING reviews and empty APPROVED/COMMENTED reviews are ignored
+- Agent-authored comments are excluded via the HTML marker `<!-- agent-orchestrator -->`: agents share the human's `gh` account, so author-based filtering cannot distinguish them. ALL agent-posted PR comments must end with this marker (enforced by `pr-review-prompt-template.md` and `pr-maintenance-prompt-template.md`). Comments posted before this convention may be reported once as human feedback
+- All three feeds are fully paginated (`gh api --paginate`), so feedback beyond the first 100 items per feed is still detected
+- Last-seen markers are stored per PR **per feed** in the state file under `pr_feedback_seen` (`"<pr_number>": {"issue_comments": "<iso8601>", "reviews": "<iso8601>", "review_comments": "<iso8601>"}`; legacy plain-string values are migrated transparently), plus `last_pr_feedback_poll`; the state file is created if missing and existing keys are preserved
+- A feed's marker only advances when that feed's API call succeeded, so one failing endpoint cannot cause another feed's unseen items to be skipped; markers advance only to timestamps actually observed, so mid-poll feedback is caught on the next run; filtering is by `created_at`/`submitted_at` so editing an old comment does not re-report it
+- The reviews endpoint has no `since` param, so reviews and inline review comments are re-scanned each poll and filtered client-side
+- Routing: detected feedback is a work item for a follow-up agent on the SAME PR branch (never a new PR, never a force-push). Deduplicate with the PR-maintenance agent rules: at most one maintenance/follow-up agent at a time, and never re-assign feedback for a PR that already has an active follow-up agent
+
 ### check-subagent-status.sh
 Check the status of active subagents and detect stale ones.
 
@@ -129,7 +157,7 @@ Append a timestamped event to the append-only orchestrator event log (JSON Lines
 - See the "Event Log" section in `Skill.md` for the full convention
 
 ### long-running-orchestrator.sh
-Long-running orchestrator that polls for new GitHub issues and PR health issues (merge conflicts, failing checks, failed deployments) at configurable intervals.
+Long-running orchestrator that polls for new GitHub issues, PR health issues (merge conflicts, failing checks, failed deployments), and human PR feedback (comments, reviews, inline review comments) at configurable intervals.
 
 **Usage:**
 ```bash
@@ -144,7 +172,7 @@ Long-running orchestrator that polls for new GitHub issues and PR health issues 
 **Requirements:**
 - GitHub CLI (`gh`) installed and authenticated (`gh auth login` or `GH_TOKEN` env var)
 - `jq` installed
-- State files will be created: `.orchestrator-state.json`, `.processed-issues.txt`, `.issue-snapshot.json`, and `.pr-health.json`
+- State files will be created: `.orchestrator-state.json`, `.processed-issues.txt`, `.issue-snapshot.json`, `.pr-health.json`, and `.pr-feedback.json`
 
 **Features:**
 - Polls for issue deltas at configurable intervals (default: 5 minutes), diffing the live issue set against `.issue-snapshot.json` rather than an ever-growing processed list
@@ -152,7 +180,7 @@ Long-running orchestrator that polls for new GitHub issues and PR health issues 
 - Reports new, changed (updatedAt differs: re-triage on new comments/labels), and closed issues each cycle
 - Failed issue or PR-health API calls are logged and skipped; they never overwrite the snapshot or `.pr-health.json`, so errors are never indistinguishable from "no issues"
 - Prints a `[heartbeat]` line every poll cycle for transparency
-- Polls PR health (conflicts, failing checks, failed deployments) on a separate interval (default: 5 minutes)
+- Polls PR health (conflicts, failing checks, failed deployments) and PR feedback (human comments, reviews, inline review comments) on a separate interval (default: 5 minutes), writing `.pr-health.json` and `.pr-feedback.json`
 - Tracks processed issues to avoid duplicate subagent spawns
 - Maintains state file for active subagents and the PR-maintenance agent
 - Graceful shutdown on Ctrl+C
@@ -242,6 +270,7 @@ Example state file format for reconstructing full orchestration context on sessi
 - Active subagents: issue number, branch name, worktree path, start time, status, last check timestamp
 - `human_blocked` items blocked on human action: issue/PR number, blocking reason, what unblocks it, triage and last re-check timestamps, escalation channel
 - PR-maintenance agent items and blocked items
+- PR feedback last-seen markers (`pr_feedback_seen` per PR per feed: `issue_comments`, `reviews`, `review_comments`) and `last_pr_feedback_poll`
 - PR-review agent PR numbers and the `reviewed_prs` list (prevents duplicate reviews across restarts)
 - Last unreviewed-PRs-poll timestamp
 - Open-issue snapshot: number, title, labels, status, assigned-subagent flag, blockers
@@ -263,10 +292,11 @@ The orchestrator should maintain a single state file (default: `.orchestrator-st
 
 - **GitHub issues**: Poll every 60 seconds using `poll-issues.sh` (reports new/changed/closed deltas against a persisted baseline snapshot)
 - **PR health**: Poll every 5 minutes using `check-pr-health.sh` (merge conflicts, failing checks, failed deployments)
+- **PR feedback**: Poll every 5 minutes using `check-pr-feedback.sh` (new human issue comments, reviews, and inline review comments on open PRs); `long-running-orchestrator.sh` writes results to `.pr-feedback.json` alongside `.pr-health.json`
 - **Unreviewed PRs**: Poll every 5 minutes using `check-unreviewed-prs.sh`; spawn PR-review subagents per `pr-review-prompt-template.md` (Phase 7 in Skill.md)
 - **Subagent status**: Check every 60 seconds using `check-subagent-status.sh`
 - **Worktree cleanup**: Run `cleanup-worktrees.sh` periodically (e.g., daily) to free disk space
-- **Long-running orchestration**: Use `long-running-orchestrator.sh` for continuous polling (issues and PR health on separate intervals, both defaulting to 5 minutes)
+- **Long-running orchestration**: Use `long-running-orchestrator.sh` for continuous polling (issues on the issue interval; PR health and PR feedback on the PR interval, both defaulting to 5 minutes)
 
 ## Adding New Scripts and Resources
 

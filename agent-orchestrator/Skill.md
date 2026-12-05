@@ -359,7 +359,15 @@ Workflow:
 5. **Push and report**: Push fixes with a regular `git push` (no force) and report per-item results: resolved, escalated, failed, or skipped.
 6. **Notify via Slack**: Announce when PR health issues are detected and the subagent starts; report each item outcome; escalate ambiguous items immediately rather than batching them silently.
 
-**Output**: PR health issues either fixed with verified commits or escalated to the human with enough context (diagnosis + logs) to decide
+**PR feedback (human comments and reviews)**: Human feedback on open PRs - scope corrections, review requests, change requests - is also work. Poll for it with `resources/check-pr-feedback.sh` on the same cadence as PR health (every 5 minutes by default; `long-running-orchestrator.sh` runs it alongside the PR-health poll and writes `.pr-feedback.json`). The script detects new human issue comments, submitted PR reviews, and inline PR review comments since the last poll, tracks last-seen timestamps per PR **per feed** in the state file (`pr_feedback_seen.issue_comments` / `.reviews` / `.review_comments`), and outputs JSON work items.
+
+- Agent-authored comments are excluded via the `<!-- agent-orchestrator -->` HTML marker that every agent-posted PR comment must carry (see the hard rules in `resources/pr-review-prompt-template.md` and `resources/pr-maintenance-prompt-template.md`); bots are excluded by author type
+
+- Route each detected feedback item to a follow-up agent on the **same PR branch** - never open a new PR for PR feedback, and never force-push or rewrite the branch
+- Deduplicate with the PR-maintenance rules: at most one maintenance/follow-up agent at a time, and never assign feedback for a PR that already has an active follow-up agent
+- Feedback items can be handled by the same PR-maintenance subagent prompt (`resources/pr-maintenance-prompt-template.md`) as additional work items, or by a dedicated follow-up agent using the same branch/worktree rules
+
+**Output**: PR health issues either fixed with verified commits or escalated to the human with enough context (diagnosis + logs) to decide; PR feedback addressed on the existing PR branch or escalated when it requires a human decision
 
 ### Phase 7: Review New PRs (Dedicated Review Subagent)
 
@@ -392,7 +400,8 @@ Maintain a single persistent state file (e.g., `.orchestrator-state.json`) so a 
 - **`worktree_inventory`**: All known worktrees — path, branch, linked issue, purpose (`subagent`/`pr-maintenance`/`post-merge-cleanup`), last-seen timestamp
 - **`disk_headroom`**: Latest disk check — available GB, warn-below threshold, timestamp
 - **`human_blocked`**: Items blocked on human action — type, PR/issue number, reason, detail, since-timestamp, escalation channel
-- **`last_poll` / `last_pr_health_poll`**: Timestamps of the last issue and PR-health polls
+- **`last_poll` / `last_pr_health_poll` / `last_pr_feedback_poll`**: Timestamps of the last issue, PR-health, and PR-feedback polls
+- **`pr_feedback_seen`**: Per-PR, per-feed last-seen feedback markers (`issue_comments`, `reviews`, `review_comments`) maintained by `check-pr-feedback.sh`
 
 ### Update-on-Every-Event Semantics
 
@@ -414,6 +423,7 @@ Maintain a single persistent state file (e.g., `.orchestrator-state.json`) so a 
 
 - Poll GitHub issues every 60 seconds using `resources/poll-issues.sh`
 - Poll open PRs for merge conflicts and CI/deployment failures every 5 minutes using `resources/check-pr-health.sh` (less frequent than issue polling)
+- Poll open PRs for new human feedback (issue comments, reviews, and inline review comments) every 5 minutes using `resources/check-pr-feedback.sh`
 - Poll for unreviewed open PRs every 5 minutes using `resources/check-unreviewed-prs.sh` and spawn review subagents per `resources/pr-review-prompt-template.md`
 - Check subagent status every 60 seconds using `resources/check-subagent-status.sh`
 - Use `resources/cleanup-worktrees.sh` to clean up old worktrees periodically

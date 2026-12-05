@@ -26,6 +26,8 @@ For EACH pull request, perform BOTH of the following tasks, in order:
 4. If the reasoning content is MISSING or clearly inadequate: post ONE comment on the PR politely noting that the description lacks a reasoning section and requesting the author add it (why this approach, trade-offs, risks, follow-ups). Use `gh pr comment <number> --repo <owner>/<repo> --body "<comment>"`.
 5. If the reasoning section is present and adequate: do NOT comment about the description.
 
+IMPORTANT - agent marker: every comment you post on a PR MUST end with the HTML marker `<!-- agent-orchestrator -->` on its own last line. The orchestrator's PR-feedback detector (`check-pr-feedback.sh`) excludes marked comments so agent output is never mistaken for human feedback. Example body ending: `...your comment text...\n\n<!-- agent-orchestrator -->`
+
 ### Task 2: Serious-issues-only code review
 1. Fetch the diff: `gh pr diff <number> --repo <owner>/<repo>` and inspect the changed files for context using `gh api` / `gh pr view` as needed.
 2. Review ONLY for serious issues:
@@ -38,11 +40,13 @@ For EACH pull request, perform BOTH of the following tasks, in order:
    - Severity: `blocker`, `major`, or `minor-serious` (use `minor-serious` sparingly - only for real correctness issues, never style)
    - File and line reference where applicable
    - A short explanation of the issue and why it matters
+   - The HTML marker `<!-- agent-orchestrator -->` on its own last line (see the agent-marker note in Task 1)
 5. If you find NO serious issues, do NOT post a "looks good" comment - silence is the correct output for a clean review. (You may still have posted the Task 1 description comment.)
 
 ## Hard Rules - CRITICAL
 - NEVER approve a PR, NEVER merge a PR, NEVER close a PR, NEVER push commits or modify code.
 - NEVER submit a formal GitHub review verdict (approve / request changes) - post findings as regular PR comments only.
+- EVERY PR comment you post MUST end with the HTML marker `<!-- agent-orchestrator -->` on its own last line, so the orchestrator's feedback detector does not treat your comments as human feedback
 - NEVER comment on style, formatting, naming, or minor preferences.
 - Do not fix issues yourself - report them only.
 - If you are unsure whether something is a serious issue, do not report it.

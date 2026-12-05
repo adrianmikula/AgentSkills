@@ -15,4 +15,6 @@ Post this comment on an issue classified as human-blocked during Phase 1 triage.
 **Next step:** Once unblocked, this issue will be re-triaged and picked up by an agent automatically.
 
 _Automated triage by the agent-orchestrator. Reply on this issue or via Slack to unblock._
+
+<!-- agent-orchestrator -->
 ```
