@@ -1,0 +1,55 @@
+<idea-plugin xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://plugins.jetbrains.com/schemas/plugin/2/plugin.xsd" icon="icons/pluginIcon.svg">
+
+    <!--
+      Compatibility is controlled here AND by patchPluginXml in build.gradle.kts.
+      The Gradle task overwrites these values in the BUILT plugin — verify the
+      zip, not just this file. Keep until-build absent for open-ended range.
+    -->
+    <idea-version since-build="242.*" />
+
+    <version>1.0.0</version>
+
+    <name>TODO Plugin Name</name>
+    <id>TODO.group.id.plugin</id>
+    <vendor email="TODO@example.com" url="TODO">TODO Vendor</vendor>
+    <category>TODO</category>
+
+    <description><![CDATA[
+    TODO: Describe ONLY implemented capabilities. Marketplace reviewers check this.
+    ]]></description>
+
+    <depends>com.intellij.modules.platform</depends>
+    <!-- Add language modules only if actually required:
+    <depends>com.intellij.modules.lang</depends>
+    -->
+
+    <!-- For paid plugins:
+    <product-descriptor
+        code="PXXXXXXXXXXX"
+        release-date="YYYYMMDD"
+        release-version="1"
+        optional="true"/>
+    -->
+
+    <extensions defaultExtensionNs="com.intellij">
+        <!-- Example registrations — replace with your extension points:
+        <projectService serviceImplementation="TODO.group.id.plugin.MyProjectService"/>
+        <postStartupActivity implementation="TODO.group.id.plugin.MyStartupActivity"/>
+        -->
+    </extensions>
+
+    <actions>
+        <!--
+        <action id="MyPlugin.Action"
+                class="TODO.group.id.plugin.actions.MyAction"
+                text="My Action"
+                description="What it does">
+            <add-to-group group-id="ToolsMenu" anchor="last"/>
+        </action>
+        -->
+    </actions>
+
+    <change-notes><![CDATA[
+    <h>1.0.0</h>Initial release.
+    ]]></change-notes>
+</idea-plugin>

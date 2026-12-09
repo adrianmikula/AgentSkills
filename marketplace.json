@@ -99,6 +99,12 @@
       "source": "./upstream-reference",
       "description": "Before designing or auditing critical logic flows (payments, state machines, auth, scheduling, webhooks, sync, retries, idempotency), find mature upstream implementations and align design and tests with their documented contract. Includes a verify mode that audits existing code against an upstream contract.",
       "version": "1.0.0"
+    },
+    {
+      "name": "build-intellij-plugin",
+      "source": "./build-intellij-plugin",
+      "description": "Scaffold, build, test, and harden JetBrains IntelliJ IDEA / IntelliJ Platform plugins (Kotlin/JVM, IntelliJ Platform Gradle Plugin 2.x). Covers plugin.xml wiring, three-layer testing including IDE fixture tests, multi-IDE-version CI, since/until-build compatibility mechanics, marketplace packaging verification, and platform gotchas (EDT threading, PSI read actions, service scopes, deprecated APIs, per-language parser dispatch).",
+      "version": "1.0.0"
     }
   ]
 }
