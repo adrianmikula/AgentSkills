@@ -19,6 +19,7 @@ src/test/kotlin/<groupId>/<pluginName>/
 docs/
   COMMANDS.md     # copy-pasteable agent command catalogue
   COMMON_ISSUES.md# recurring failures and their fixes
+.gitignore        # build/, .gradle/, sandbox/, .idea/, *.zip, IDE caches
 ```
 
 Rules:
@@ -26,6 +27,9 @@ Rules:
 - Organise by feature/extension-point, not by class type.
 - Externalize all user-facing strings to `.properties` files — never hardcode UI text in Kotlin.
 - Keep plugin code free of demo/example classes in `src/main`; examples live in `src/test` fixtures or `examples/`.
+- Exactly **one** `plugin.xml`, at `src/main/resources/META-INF/plugin.xml`. Never duplicate it elsewhere in the repo (e.g. a root `META-INF/`) — copies drift and agents will edit the wrong one.
+- **One build system per repo.** Delete stale alternative build descriptors (`pom.xml`, Groovy `build.gradle` leftovers) — agents and reviewers can't tell which is authoritative.
+- Include a `.gitignore` covering `build/`, `.gradle/`, `out/`, sandbox/run directories, `.idea/`, `*.iml`, `*.zip`, and IntelliJ Platform artifact caches (`.intellijPlatform/`). See `resources/templates/.gitignore`.
 - One plugin per repository unless there is a deliberate multi-module build (`intellijPlatform` supports included plugins — prefer separate repos/PRs for separate marketplace listings).
 
 ## Build system: IntelliJ Platform Gradle Plugin 2.x
@@ -105,6 +109,15 @@ Notes:
 - `kotlin.stdlib.default.dependency=false` in `gradle.properties` is conventional for platform plugins (the IDE already ships the stdlib).
 - Pin dependency versions. IntelliJ plugins ship to end users — floating versions break reproducibility and can pull incompatible libs into the sandbox.
 
+### Toolchain pinning
+
+Pin the JDK so every contributor and agent gets the same toolchain:
+
+- **Preferred:** Gradle toolchain — add a `java { toolchain { languageVersion.set(JavaLanguageVersion.of(17)) } }` block. Gradle auto-provisions the JDK, so no local install is needed.
+- **Alternative:** a version manager (`.mise.toml`, `.tool-versions`, `mise`/`asdf`) pinning `java = "17"` plus named tasks for common commands — convenient for agents, but the pin must live in one file.
+- Whatever you choose, keep the pinned version consistent with `README.md`/`docs/COMMANDS.md`. Drift between the toolchain file and the docs is a common, silent failure.
+- `settings.gradle.kts` evolves quickly. The DSL shown here is valid for IntelliJ Platform Gradle Plugin 2.x, but check the current JetBrains template before scaffolding — newer releases add a dedicated settings plugin (`org.jetbrains.intellij.platform.settings`) and `dependencyResolutionManagement` support.
+
 ## Versioning — single source of truth
 
 Version numbers appear in **three** places and drift easily:
@@ -148,5 +161,6 @@ Rules:
 
 - Plugin `<id>`: reverse-domain, lowercase, stable forever.
 - Display `<name>` can change, but update vendor URL/icon consistently — partial rebrands leave stale references that confuse users and reviewers.
+- **Rename checklist:** `<id>` never changes once published, but a display-name/vendor change must sweep the whole repo — `plugin.xml` (`<name>`, `<vendor>` URL/email, `<product-descriptor code>`), UI strings, docs, and marketplace metadata. Grep the old name before shipping; leftover references are a common marketplace-review and user-trust failure.
 - Icons: provide SVG plus PNG fallbacks; the IDE uses different assets for light/dark themes and different sizes.
 - The marketplace zip is produced by `./gradlew buildPlugin` into `build/distributions/`. Its root folder name must match plugin name+version; do not rename or re-zip manually.

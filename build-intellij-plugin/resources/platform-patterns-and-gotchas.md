@@ -28,6 +28,7 @@ Hard-won rules for IntelliJ plugin development. Each item exists because the fai
 ## Editor integration
 
 - Actions: extend `AnAction`, implement `update()` (enable/disable cheaply, no I/O) and `actionPerformed()`; register in plugin.xml `<actions>` with `<add-to-group>` anchors.
+- UI construction: prefer `FormBuilder`/`DialogWrapper` for dialogs and settings pages, `ContentFactory` + `ToolWindow.contentManager` for tool window content, and `JBUI`/`UIUtil` scale-aware APIs for spacing and icons. Raw Swing layouts (`null` layout, hand-positioned components) produce the classic clipped/overlapping-widget bugs and break HiDPI.
 - Editor feedback: `LineMarkerProvider`, `SyntaxEditorHighlighter`/`EditorCustomiser`, `InlayProvider`, `IntentionAction`, `DocumentListener` for live analysis.
 - **Debounce anything triggered per keystroke.** Per-file cooldowns, `MergingQueueUiExecutor`, or a dirty-flag + single-flight runner. Scanning on every `DocumentEvent` will melt the EDT.
 - Read file content via `VirtualFile`/`FileDocumentManager` APIs, not `java.io.File` paths — handles VFS, unsaved buffers, and remote files correctly.

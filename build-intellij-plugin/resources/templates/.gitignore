@@ -1,0 +1,30 @@
+# Gradle
+.gradle/
+build/
+out/
+
+# IntelliJ / IDE
+.idea/
+*.iml
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+
+# IntelliJ sandbox/runtime dirs (created by runIde)
+idea-sandbox/
+sandbox/
+
+# IntelliJ Platform runtime (downloaded IDE artifacts / instrumented caches)
+.intellijPlatform/
+
+# Local plugin distribution archives
+*.zip
+
+# Secrets / local env
+.env
+.env.local
+.env.*.local

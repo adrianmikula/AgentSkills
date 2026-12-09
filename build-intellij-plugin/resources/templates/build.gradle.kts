@@ -41,6 +41,15 @@ dependencies {
 }
 
 tasks {
+    // Optional but recommended: pin the JDK via toolchain so Gradle
+    // auto-provisions it (alternative: mise/.tool-versions — see
+    // resources/project-scaffold.md "Toolchain pinning").
+    // java {
+    //     toolchain {
+    //         languageVersion.set(JavaLanguageVersion.of(17))
+    //     }
+    // }
+
     withType<JavaCompile> {
         options.release.set(17)
     }

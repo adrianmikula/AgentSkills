@@ -1,3 +1,7 @@
+// NOTE: this DSL is valid for IntelliJ Platform Gradle Plugin 2.x, but the
+// settings file evolves quickly — check the current JetBrains template before
+// scaffolding (newer releases add org.jetbrains.intellij.platform.settings and
+// dependencyResolutionManagement support).
 pluginManagement {
     repositories {
         mavenCentral()

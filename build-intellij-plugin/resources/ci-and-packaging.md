@@ -50,6 +50,17 @@ unzip -l "$ZIP"   # sanity-check icons, plugin.xml, bundled libs are present
 
 Also run `./gradlew verifyPlugin` (structures/signature checks) when the plugin is signed or uses bundled libs.
 
+Wire the artifact inspection into CI so a bad `plugin.xml` fails the build, not the marketplace review:
+
+```yaml
+- run: ./gradlew buildPlugin
+- name: Verify built plugin.xml
+  run: |
+    ZIP=$(ls build/distributions/*.zip | head -1)
+    unzip -p "$ZIP" '*/META-INF/plugin.xml' | grep -E 'idea-version|<version>'
+    unzip -l "$ZIP" | grep -E 'pluginIcon|\.properties'   # sanity-check resources shipped
+```
+
 ## Multi-version CI matrix
 
 Options, simplest first:

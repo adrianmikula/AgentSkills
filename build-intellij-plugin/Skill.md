@@ -93,6 +93,9 @@ Load only the resources needed for the current phase:
 - `plugin.xml` declared capabilities must match what the code actually implements — overclaiming in `<description>` causes marketplace review failures.
 - No silent fallback logic. Log failures with enough context to diagnose them.
 - No secrets in source control; licensing for paid plugins uses the Marketplace Trial API, not a custom trial counter.
+- Exactly one `plugin.xml` under `src/main/resources/META-INF` and one build system per repo — no duplicated plugin descriptors or stale alternative build files.
+- Document required tools/env vars; plugins depending on external services (APIs, LLMs, shell CLIs) provide a mock/stub mode so tests and `runIde` stay deterministic.
+- No machine-specific paths in wrapper scripts — rely on `JAVA_HOME`/PATH or the pinned toolchain.
 - Rate-limit or debounce expensive scans triggered by frequent editor events (typing, caret moves).
 - No `git commit`, `git push`, force operation, branch deletion, or marketplace publish without explicit human approval.
 

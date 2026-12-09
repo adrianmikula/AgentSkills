@@ -16,6 +16,12 @@ Document these in `docs/COMMANDS.md` so agents never guess:
 
 Add project-specific variants (e.g. `-Pintellij.sinceBuild=...`, `-PpluginVersion=...`) and Windows equivalents if the team uses them. Note in the doc which commands are safe for agents to run unattended (build/test) vs which need human supervision (publish, signing).
 
+Environment rules:
+
+- Document every required tool and env var (`JAVA_HOME`, API keys, external CLI dependencies) in `docs/COMMANDS.md` or a `.env.example`. Agents must be able to discover prerequisites without asking.
+- Never hardcode machine-specific paths in wrapper scripts (e.g. `JAVA_HOME=C:\Users\<name>\...`). Rely on `JAVA_HOME`/PATH detection or the toolchain pin described in `project-scaffold.md`.
+- If the plugin depends on external services (APIs, LLMs, shell CLIs, network), provide a mock/stub mode selectable via system property or env var (e.g. `-Dmyplugin.mockMode=true` passed through `runIde` `jvmArgs`), and document it in the command catalogue. This keeps `runIde` demos, tests, and CI deterministic.
+
 ## Verification ladder
 
 Never declare work done without climbing the ladder as far as the change requires:

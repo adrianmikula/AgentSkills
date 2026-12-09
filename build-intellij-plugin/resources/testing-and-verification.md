@@ -8,10 +8,12 @@ For logic that doesn't need the IDE: scoring, parsing of your own formats, strin
 
 - Keep total runtime under a few seconds; no IDE startup, no network, no filesystem outside temp dirs.
 - Mock all external services (LLM clients, HTTP, filesystem). Provide a fake/stub implementation behind your own interface.
+- **Fakes must be non-degenerate.** A mock that returns zeros, empty collections, or placeholder strings can make broken production code look tested. Assert that fixtures exercise the path they claim to cover (e.g. expected score > 0, expected finding present) — a test that only asserts "a result exists" will pass against a mock returning constant defaults.
 - Use JUnit 5 (`useJUnitPlatform()`); kotlin-test assertions are fine.
 - **Negative tests are mandatory**: for every detector/checker, add tests proving good/clean input produces *no* findings. Detectors that only have positive tests tend to over-trigger in production.
 - One test class per feature area; when you add support for a new language/input type, add a dedicated test class for it (e.g. `FooParserKotlinTest`) rather than extending an existing one — keeps failures attributable.
 - Use realistic fixtures: small embedded source strings or fixture files under `src/test/resources/`. Golden-file comparisons are good for structured output.
+- For plugins with external dependencies, run tests against the mock/stub mode (system property or env var, wired through `runIde` `jvmArgs` for manual runs) so the suite stays deterministic with no network or credentials.
 
 ## Layer 2 — IntelliJ platform fixture tests
 
