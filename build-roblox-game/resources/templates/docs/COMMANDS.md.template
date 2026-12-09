@@ -1,0 +1,40 @@
+# Commands
+
+## Fast iteration
+
+| Command | Purpose | Expected time |
+|---|---|---|
+| `npm run build` | Compile roblox-ts to `out/` | seconds |
+| `npm run test` | Run Lune/Jest-style unit tests | seconds |
+| `npm run lint` | Lint Luau/source files | seconds |
+
+## Sync and validation
+
+| Command | Purpose | Expected time |
+|---|---|---|
+| `npm run watch` | Watch-mode rebuild | continuous |
+| `npm run rojo:serve` | Sync project into Roblox Studio | continuous |
+| `npm run rojo:build` | Build a place file | seconds–minutes |
+| `npm run wally:install` | Install Wally packages | seconds |
+
+## Audits and release
+
+| Command | Purpose | Approval required |
+|---|---|---|
+| `npm run audit:assets` | Validate asset IDs/registries | no |
+| `npm run audit:ownership` | Check asset ownership where supported | no |
+| publish scripts | Upload place/assets | yes |
+
+## Do not use
+
+| Command | Reason |
+|---|---|
+| `git push --force` | Rewrites shared history |
+| `git reset --hard` | Can destroy user work |
+| publish commands | Production-impacting |
+
+## Common gotchas
+
+- Run commands from the repository root.
+- Run `npm run build` before tests if `out/` is stale.
+- Studio runtime errors appear in Studio Output, not necessarily in CLI test output.

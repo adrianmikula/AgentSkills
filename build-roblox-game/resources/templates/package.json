@@ -1,0 +1,32 @@
+{
+  "name": "my-roblox-game",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Roblox game built with roblox-ts, Rojo, and Knit",
+  "scripts": {
+    "build": "node node_modules/roblox-ts/out/CLI/cli.js",
+    "watch": "node node_modules/roblox-ts/out/CLI/cli.js -w",
+    "test": "lune run lune/jest",
+    "lint": "selene src",
+    "rojo:serve": "rojo serve",
+    "rojo:build": "rojo build",
+    "wally:install": "wally install"
+  },
+  "devDependencies": {
+    "@rbxts/compiler-types": "^3.0.0-types.0",
+    "@rbxts/jest": "^3.13.3-ts.1",
+    "@rbxts/rbxts-jest": "^0.0.2",
+    "@rbxts/types": "^1.0.896",
+    "roblox-ts": "^3.0.0",
+    "typescript": "^5.9.3"
+  },
+  "dependencies": {
+    "@rbxts/knit": "^0.0.21-alpha.0",
+    "@rbxts/maid": "^1.1.0",
+    "@rbxts/profile-store": "^1.0.3",
+    "@rbxts/services": "^1.6.0",
+    "@rbxts/signal": "^1.1.1",
+    "@rbxts/t": "^3.2.1",
+    "@rbxts/testez": "^0.4.2-ts.0"
+  }
+}

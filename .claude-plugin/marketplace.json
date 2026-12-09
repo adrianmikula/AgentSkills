@@ -87,6 +87,12 @@
       "source": "./progress-unblocker",
       "description": "Create visual progress snapshots for a dev task across requirements, design, implementation, configuration, dev testing, and production deployment. Breaks stuck work into smaller parts and prioritises blockers, actions, and completion with unblocking alternatives.",
       "version": "1.0.0"
+    },
+    {
+      "name": "build-roblox-game",
+      "source": "./build-roblox-game",
+      "description": "Scaffold and build Roblox games with roblox-ts, Rojo, Wally, Knit, Roact, TestEZ/Lune, Selene/Luau-lsp, and Open Cloud asset/publishing workflows. Includes project templates, agent verification loops, lifecycle/networking patterns, testing guidance, asset audits, and troubleshooting.",
+      "version": "1.1.0"
     }
   ]
 }
