@@ -1,35 +1,42 @@
 package TODO.group.id.plugin
 
-import com.intellij.testFramework.fixtures.LightJavaCodeInsightFixtureTestCase
+import com.intellij.testFramework.fixtures.LightJavaCodeInsightFixtureTestCase5
+import org.junit.jupiter.api.Test
 
 /**
- * Fixture test skeleton for PSI/editor/platform behaviour.
+ * Fixture test skeleton for PSI/editor/platform behaviour (JUnit 5).
  *
- * LightJavaCodeInsightFixtureTestCase boots a lightweight IDE fixture —
- * much faster than a full IDE, but PSI, project model and services work.
- * (JUnit3-style base class: test methods must be named testXxx and the
- * class must have a public no-arg constructor.)
+ * Requires in build.gradle.kts:
+ *   bundledPlugin("com.intellij.java")            // Java PSI support
+ *   testFramework(TestFrameworkType.Platform)
+ *   testFramework(TestFrameworkType.Plugin.Java)
+ *   testImplementation junit-jupiter + junit-platform-launcher
  *
  * Rules:
  * - One behaviour per test; deterministic; no network/real timers.
- * - Access PSI inside the fixture's read-action helpers as required.
+ * - Access PSI inside ReadAction.compute { } (or fixture.performEditorAction
+ *   for editor-level checks) — never touch PSI off the EDT/read path.
  * - Services registered only in plugin.xml need the plugin descriptor loaded
  *   in tests — register test doubles manually when needed.
  * - Dispose everything the test creates (fixture teardown handles most).
+ * - If the test needs files under testData/, override getRelativePath() /
+ *   getTestDataPath() or create src/test/testData/.
  */
-class MyFeatureFixtureTest : LightJavaCodeInsightFixtureTestCase() {
+class MyFeatureFixtureTest : LightJavaCodeInsightFixtureTestCase5() {
 
-    fun testFeatureBehavesCorrectly() {
-        myFixture.configureByText("Test.java", """
+    @Test
+    fun `feature behaves correctly`() {
+        fixture.configureByText("Test.java", """
             public class Test {
                 public static void main(String[] args) {}
             }
         """.trimIndent())
 
-        val file = myFixture.file
+        val file = fixture.file
         assertNotNull(file)
 
-        // TODO: run your logic under test here, e.g. via ReadAction if it touches PSI
-        // myFixture.performEditorAction(...) for editor-level checks
+        // TODO: run your logic under test here
+        // ReadAction.compute { ... } for PSI reads
+        // fixture.performEditorAction(...) for editor-level checks
     }
 }

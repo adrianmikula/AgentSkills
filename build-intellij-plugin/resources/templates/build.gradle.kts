@@ -1,71 +1,69 @@
+import org.jetbrains.intellij.platform.gradle.TestFrameworkType
+
 plugins {
+    // Version is declared once in settings.gradle.kts via the
+    // org.jetbrains.intellij.platform.settings plugin.
     id("org.jetbrains.intellij.platform")
+
+    // Kotlin support — remove for a Java-only plugin.
     kotlin("jvm")
+
     // kotlin("plugin.serialization") version "..."  // only if needed
 }
 
-group = "TODO.group.id"
-version = providers.gradleProperty("pluginVersion").orElse("1.0.0").get()
+// group and version come from gradle.properties — do not duplicate them here.
 
-repositories {
-    mavenCentral()
+dependencies {
     intellijPlatform {
-        defaultRepositories()
+        // Target IDE/product. Helpers exist for all JetBrains products
+        // (intellijIdea, pycharm, goLand, ...); for full control use
+        // create(IntelliJPlatformType.IntellijIdea, "2025.2").
+        intellijIdea(providers.gradleProperty("intellijPlatformVersion").orElse("2025.2"))
+
+        // bundledPlugin("com.intellij.java")   // only if plugin code uses Java plugin APIs
+        // plugin("com.example.other", "1.0.0") // marketplace plugin dependency
+        // localPlugin(...) / compatiblePlugin(...) — see dependencies docs
+
+        // Test frameworks — declare only what your tests use.
+        testFramework(TestFrameworkType.Platform)
+        testFramework(TestFrameworkType.Plugin.Java) // Java PSI/JVM fixture tests only
+    }
+
+    // Third-party libraries — pin versions; they are packaged under lib/.
+    // implementation("group:artifact:1.2.3")
+
+    // JUnit 5 (fixture + unit tests). For JUnit3/4 platform base classes
+    // (LightPlatformTestCase, BasePlatformTestCase, LightJavaCodeInsightFixtureTestCase4)
+    // also add junit:junit + org.junit.vintage:junit-vintage-engine below.
+    testImplementation(platform("org.junit:junit-bom:5.14.5"))
+    testImplementation("org.junit.jupiter:junit-jupiter")
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+}
+
+tasks {
+    // JDK toolchain defaults to the target platform's Java version.
+    // Override only when you must support a specific older JBR:
+    // java { toolchain { languageVersion.set(JavaLanguageVersion.of(17)) } }
+
+    withType<Test> {
+        useJUnitPlatform()
+        // For JUnit3/4 base classes add:
+        // testRuntimeOnly("junit:junit:4.13.2")
+        // testRuntimeOnly("org.junit.vintage:junit-vintage-engine")
     }
 }
 
 intellijPlatform {
+    // Single source of truth for plugin.xml fields the build injects.
+    // <version> and <idea-version> are patched into the built descriptor —
+    // do not hardcode them in plugin.xml.
     pluginConfiguration {
-        name = "TODO Plugin Display Name"
-    }
-
-    tasks.runIde {
-        group = "Run"
-        description = "Run the plugin in IntelliJ IDEA"
-        // jvmArgs("-Dmyplugin.devMode=true")  // optional dev flags
-    }
-}
-
-dependencies {
-    intellijPlatform {
-        create("IC", providers.gradleProperty("intellij.ideVersion").orElse("2024.2").get())
-        // bundledPlugin("com.example.other.plugin")   // if depending on another plugin
-        // testFixtures(...)                          // if using platform test fixtures
-    }
-
-    // implementation("group:artifact:version")  // pin all third-party deps
-
-    testImplementation("junit:junit:4.13.2")
-    testImplementation("org.jetbrains.kotlin:kotlin-test:2.3.0")
-    testImplementation("org.junit.vintage:junit-vintage-engine:5.10.0")
-}
-
-tasks {
-    // Optional but recommended: pin the JDK via toolchain so Gradle
-    // auto-provisions it (alternative: mise/.tool-versions — see
-    // resources/project-scaffold.md "Toolchain pinning").
-    // java {
-    //     toolchain {
-    //         languageVersion.set(JavaLanguageVersion.of(17))
-    //     }
-    // }
-
-    withType<JavaCompile> {
-        options.release.set(17)
-    }
-
-    withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile> {
-        compilerOptions {
-            jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+        ideaVersion {
+            sinceBuild = providers.gradleProperty("intellij.sinceBuild").orElse("251")
+            // untilBuild stays unset (open-ended) unless a cap is needed.
+            // Use "251.*" style values — the .* wildcard is valid HERE only,
+            // never in since-build.
+            untilBuild = providers.gradleProperty("intellij.untilBuild").filter { it.isNotBlank() }
         }
-    }
-
-    withType<Test> {
-        useJUnitPlatform()
-    }
-
-    patchPluginXml {
-        sinceBuild.set(providers.gradleProperty("intellij.sinceBuild").orElse("242"))
-        untilBuild.set(providers.gradleProperty("intellij.untilBuild").let { provider { null } })
     }
 }
