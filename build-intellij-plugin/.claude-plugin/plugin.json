@@ -1,0 +1,5 @@
+{
+  "name": "build-intellij-plugin",
+  "description": "Scaffold, build, test, and harden JetBrains IntelliJ Platform plugins in Java/JVM or Kotlin/JVM with the IntelliJ Platform Gradle Plugin 2.x. Covers language choice, plugin.xml wiring, three-layer testing including IDE fixture tests, multi-product/multi-IDE-version CI, Plugin Verifier and marketplace packaging/legal requirements, remote-development/split-mode decisions, dynamic-plugin compatibility, and platform gotchas (EDT threading, write actions, PSI/VFS lifecycle, dumb mode, service scopes, disposal, licensing, credentials).",
+  "version": "1.0.0"
+}

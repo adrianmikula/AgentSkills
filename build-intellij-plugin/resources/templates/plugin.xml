@@ -1,0 +1,65 @@
+<!--
+  NOTE: <idea-plugin> has NO icon attribute. The plugin logo is discovered
+  automatically from META-INF/pluginIcon.svg (+ pluginIcon_dark.svg) in the
+  plugin resources — see resources/platform-patterns-and-gotchas.md "Icons".
+
+  Do NOT put <version> or <idea-version> here — they are injected into the
+  BUILT plugin.xml by pluginConfiguration in build.gradle.kts. Keeping them
+  out of source avoids two sources of truth.
+-->
+<idea-plugin xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://plugins.jetbrains.com/schemas/plugin/2/plugin.xsd">
+
+    <name>TODO Plugin Name</name>
+    <id>TODO.group.id.plugin</id>
+    <vendor email="TODO@example.com" url="TODO">TODO Vendor</vendor>
+    <category>TODO</category>
+
+    <description><![CDATA[
+    TODO: Describe ONLY implemented capabilities. Marketplace reviewers check this.
+    ]]></description>
+
+    <depends>com.intellij.modules.platform</depends>
+    <!-- Add language modules only if actually required:
+    <depends>com.intellij.modules.lang</depends>
+    -->
+    <!-- Soft dependency on another plugin (plugin still loads without it):
+    <depends optional="true">com.example.other.plugin</depends>
+    -->
+    <!-- Conditional dependency loaded from the other plugin's descriptor:
+    <depends config-file="path/in/other/plugin/META-INF/plugin.xml">com.example.dep</depends>
+    -->
+
+    <!--
+      Paid plugins: configure productDescriptor in build.gradle.kts
+      (intellijPlatform.pluginConfiguration.productDescriptor), NOT here.
+      release-version uses JetBrains' numeric scheme (e.g. 20251), release-date
+      is yyyyMMdd — use the exact values JetBrains provides.
+    -->
+
+    <resource-bundle>messages.MyBundle</resource-bundle>
+
+    <extensions defaultExtensionNs="com.intellij">
+        <!-- Example registrations — replace with your extension points:
+        <applicationService serviceImplementation="TODO.group.id.plugin.MyAppService"/>
+        <projectService serviceImplementation="TODO.group.id.plugin.MyProjectService"/>
+        <postStartupActivity implementation="TODO.group.id.plugin.MyStartupActivity"/>
+        -->
+    </extensions>
+
+    <actions>
+        <!--
+        <action id="MyPlugin.Action"
+                class="TODO.group.id.plugin.actions.MyAction"
+                text="My Action"
+                description="What it does">
+            <add-to-group group-id="ToolsMenu" anchor="last"/>
+        </action>
+        -->
+    </actions>
+
+    <!-- Optional; can also be injected from CHANGELOG.md via pluginConfiguration.
+    <change-notes><![CDATA[
+    <h>1.0.0</h>Initial release.
+    ]]></change-notes>
+    -->
+</idea-plugin>

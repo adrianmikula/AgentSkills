@@ -16,6 +16,7 @@ SKILL_DIRS=(
   "focus-optimiser"
   "upstream-reference"
   "build-roblox-game"
+  "build-intellij-plugin"
 )
 
 echo "=== Validating plugin manifests ==="
