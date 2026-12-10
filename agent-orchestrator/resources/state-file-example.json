@@ -138,5 +138,7 @@
   ],
   "last_poll": "2026-11-09T12:00:00Z",
   "last_pr_health_poll": "2026-11-09T12:10:00Z",
-  "last_unreviewed_prs_poll": "2026-11-09T12:10:00Z"
+  "last_unreviewed_prs_poll": "2026-11-09T12:10:00Z",
+  "last_wakeup_invoked": "2026-11-09T12:12:00Z",
+  "last_successful_cycle": "2026-11-09T12:13:00Z"
 }

@@ -129,7 +129,7 @@ Append a timestamped event to the append-only orchestrator event log (JSON Lines
 - See the "Event Log" section in `Skill.md` for the full convention
 
 ### long-running-orchestrator.sh
-Long-running orchestrator that polls for new GitHub issues and PR health issues (merge conflicts, failing checks, failed deployments) at configurable intervals.
+Long-running orchestrator that polls for new GitHub issues and PR health issues (merge conflicts, failing checks, failed deployments) at configurable intervals. Also polls for unreviewed PRs on the PR-health cadence (Phase 7).
 
 **Usage:**
 ```bash
@@ -141,10 +141,26 @@ Long-running orchestrator that polls for new GitHub issues and PR health issues 
 ./long-running-orchestrator.sh adrianmikula AgentSkills 60 300
 ```
 
+**Event-driven wake-up (opt-in):**
+Set `ORCHESTRATOR_WAKEUP=1` to decouple detection from action: whenever a delta is detected (issue new/changed/closed, PR-health item, or unreviewed PR), the script invokes a one-shot `devin -p` orchestrator cycle — a fresh stateless session that reads `.orchestrator-state.json` + `.orchestrator-events.log`, reconciles against live GitHub, acts, and exits. Idle polls cost $0.
+
+```bash
+ORCHESTRATOR_WAKEUP=1 ./long-running-orchestrator.sh adrianmikula AgentSkills 60 300
+```
+
+- Cycles are serialized with `flock` (default lock `/tmp/orchestrator-<owner>-<repo>.lock`, override with `ORCHESTRATOR_WAKEUP_LOCK`); a wake-up arriving while a cycle runs is skipped because deltas accumulate in the snapshot/health files.
+- The prompt comes from `cycle-prompt.txt` with `{{OWNER}}`, `{{REPO}}`, `{{REPO_ROOT}}` substituted per invocation. `devin -p` runs with `--respect-workspace-trust false` (required — `-p` cannot show the trust prompt).
+- The devin binary defaults to `devin`; override with `ORCHESTRATOR_DEVIN_BIN`.
+- The script stamps `last_wakeup_invoked` in the state file on each cycle start and `last_successful_cycle` when the cycle exits 0. If invoked timestamps advance but successful ones do not, cycles are failing — the poller-alive-but-nothing-acts failure mode.
+- Cycle start/finish/failure is appended to the event log via `log-event.sh`.
+- **Prerequisite**: `devin -p` cannot answer permission prompts — pre-approve commands via `permissions.allow`/`deny`/`ask` in `.devin/config.json` (or `.devin/config.local.json`) and install the custom subagent profiles in `agent-profiles/` before enabling. See the "Event-Driven Wake-Up Pattern" section in `../Skill.md`.
+- Default (`ORCHESTRATOR_WAKEUP` unset or `0`) is detection-only: deltas are printed to stdout exactly as before.
+
 **Requirements:**
 - GitHub CLI (`gh`) installed and authenticated (`gh auth login` or `GH_TOKEN` env var)
 - `jq` installed
-- State files will be created: `.orchestrator-state.json`, `.processed-issues.txt`, `.issue-snapshot.json`, and `.pr-health.json`
+- `flock` and `devin` CLI only required when `ORCHESTRATOR_WAKEUP=1`
+- State files will be created: `.orchestrator-state.json`, `.processed-issues.txt`, `.issue-snapshot.json`, `.pr-health.json`, `.unreviewed-prs.json`
 
 **Features:**
 - Polls for issue deltas at configurable intervals (default: 5 minutes), diffing the live issue set against `.issue-snapshot.json` rather than an ever-growing processed list
@@ -153,9 +169,28 @@ Long-running orchestrator that polls for new GitHub issues and PR health issues 
 - Failed issue or PR-health API calls are logged and skipped; they never overwrite the snapshot or `.pr-health.json`, so errors are never indistinguishable from "no issues"
 - Prints a `[heartbeat]` line every poll cycle for transparency
 - Polls PR health (conflicts, failing checks, failed deployments) on a separate interval (default: 5 minutes)
+- Polls for unreviewed open PRs on the same PR-health interval via `check-unreviewed-prs.sh`, writing `.unreviewed-prs.json` and stamping `last_unreviewed_prs_poll` in the state file
 - Tracks processed issues to avoid duplicate subagent spawns
 - Maintains state file for active subagents and the PR-maintenance agent
 - Graceful shutdown on Ctrl+C
+
+### cycle-prompt.txt
+Prompt template for the stateless orchestrator cycle invoked by `long-running-orchestrator.sh` when `ORCHESTRATOR_WAKEUP=1`. The script substitutes `{{OWNER}}`, `{{REPO}}`, and `{{REPO_ROOT}}` into a temp file and passes it to `devin -p --prompt-file`. The cycle reads the state file and event log (its memory), reconciles against live GitHub, acts on all pending work per the skill, updates state/log on every action, and exits — or exits immediately if nothing needs doing.
+
+## Agent Profiles
+
+Custom Devin CLI subagent profiles for orchestrated work. Copy the `.md` files into `.devin/agents/` in the target repo (project scope) or `~/.config/devin/agents/` (global scope) to activate them; the file name becomes the profile identifier passed to `run_subagent`.
+
+### agent-profiles/worker.md
+General-purpose implementation worker pinned to `model: swe-1-6-fast` (cheap tier) with `allowed-tools`: read, grep, glob, exec, edit, write. Use instead of `subagent_general`, which inherits the parent's (possibly premium) model — every general subagent costs like a full extra session on that model.
+
+### agent-profiles/reviewer.md
+Read-only PR reviewer pinned to a cheap model with `allowed-tools`: read, grep, glob, exec. The `exec` access exists for `gh pr view/diff/comment` — the built-in `subagent_explore` has no `exec` and cannot fetch PR bodies or post comments. Reviewers post comments only; they never approve, merge, or modify the PR.
+
+**Notes:**
+- `model:` is the only way to run a write-capable subagent on a model other than the parent's; adjust the pinned model to your plan's free/cheap tier.
+- `allowed-tools` scopes which tools the subagent can attempt; per-command gating still comes from `permissions.allow`/`deny`/`ask` in `.devin/config.json` — required for unattended runs where prompts cannot be answered.
+- Custom profiles cannot spawn subagents by default (`max-nesting` unset); add `max-nesting: N` only if deliberate nesting is needed.
 
 ### sync-main-checkout.sh
 Fast-forward the primary (main) checkout to its upstream after a merge, so running dev servers pick up the newly merged code. Run this from Phase 4 of the orchestrator skill after a PR is merged.
@@ -251,7 +286,8 @@ Example state file format for reconstructing full orchestration context on sessi
 - Worktree inventory: path, branch, linked issue, purpose, last-seen timestamp
 - Disk headroom: available GB, warn-below threshold, last check
 - Human-blocked items: type, PR/issue number, reason, detail, since, escalation channel
-- Last poll and last PR-health-poll timestamps
+- Last poll, PR-health-poll, and unreviewed-PRs-poll timestamps
+- Wake-up timestamps: `last_wakeup_invoked` (each `devin -p` cycle start) and `last_successful_cycle` (cycle exit 0) — a growing gap means cycles are failing while the poller stays alive
 
 The file is updated on every orchestration event; see "State Management" in `../Skill.md` for semantics.
 
@@ -267,6 +303,7 @@ The orchestrator should maintain a single state file (default: `.orchestrator-st
 - **Subagent status**: Check every 60 seconds using `check-subagent-status.sh`
 - **Worktree cleanup**: Run `cleanup-worktrees.sh` periodically (e.g., daily) to free disk space
 - **Long-running orchestration**: Use `long-running-orchestrator.sh` for continuous polling (issues and PR health on separate intervals, both defaulting to 5 minutes)
+- **Event-driven wake-up**: With `ORCHESTRATOR_WAKEUP=1`, the same script invokes a flock-serialized `devin -p` cycle (prompt: `cycle-prompt.txt`) on any detected delta — detection stays free bash, all agent work happens in stateless cycles. See `../Skill.md` "Event-Driven Wake-Up Pattern"
 
 ## Adding New Scripts and Resources
 

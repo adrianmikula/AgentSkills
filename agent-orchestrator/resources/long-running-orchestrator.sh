@@ -2,6 +2,14 @@
 # Long-running orchestrator that polls for new GitHub issues and PR health issues
 # Usage: ./long-running-orchestrator.sh <owner> <repo> [issue-interval-seconds] [pr-interval-seconds]
 # Default intervals: 300 seconds (5 minutes) for both
+#
+# Event-driven wake-up (opt-in): set ORCHESTRATOR_WAKEUP=1 to invoke a
+# one-shot `devin -p` orchestrator cycle (flock-serialized) whenever a delta
+# is detected. Default (unset or 0): detection only, printed to stdout.
+# Optional env vars:
+#   ORCHESTRATOR_WAKEUP=0|1        enable/disable wake-up cycles (default 0)
+#   ORCHESTRATOR_WAKEUP_LOCK=path  lock file (default /tmp/orchestrator-<owner>-<repo>.lock)
+#   ORCHESTRATOR_DEVIN_BIN=name    devin CLI binary (default "devin")
 
 set -e
 
@@ -38,6 +46,7 @@ PR_HEALTH_FILE=".pr-health.json"
 # Snapshot of the last-seen issue set, used for delta detection
 # (new / changed / closed) instead of an ever-growing processed list.
 SNAPSHOT_FILE=".issue-snapshot.json"
+UNREVIEWED_FILE=".unreviewed-prs.json"
 LAST_PR_POLL=0
 BASELINED=0
 
@@ -50,6 +59,102 @@ fi
 if [ ! -f "$PROCESSED_FILE" ]; then
     touch "$PROCESSED_FILE"
 fi
+
+# ---------------------------------------------------------------------------
+# Event-driven wake-up (opt-in via ORCHESTRATOR_WAKEUP=1)
+#
+# The poller stays dumb: it only detects deltas (issue changes, PR-health
+# items, unreviewed PRs). When wake-up is enabled, any delta invokes a
+# one-shot `devin -p` orchestrator cycle — a fresh stateless session that
+# reads the state file + event log (its memory), reconciles against live
+# GitHub, acts, and exits. Idle time costs $0.
+# ---------------------------------------------------------------------------
+WAKEUP_ENABLED=${ORCHESTRATOR_WAKEUP:-0}
+WAKEUP_LOCK_FILE=${ORCHESTRATOR_WAKEUP_LOCK:-"/tmp/orchestrator-${OWNER}-${REPO}.lock"}
+CYCLE_PROMPT_TEMPLATE="$SCRIPT_DIR/cycle-prompt.txt"
+DEVIN_BIN=${ORCHESTRATOR_DEVIN_BIN:-devin}
+WAKEUP_LOCK_FD=""
+
+# Update a timestamp field in the state file; best-effort, never fails.
+update_state_timestamp() {
+    local field="$1"
+    if jq --arg time "$(date -u +%Y-%m-%dT%H:%M:%SZ)" ".$field = \$time" \
+        "$STATE_FILE" > "$STATE_FILE.tmp" 2>/dev/null; then
+        mv "$STATE_FILE.tmp" "$STATE_FILE" 2>/dev/null || rm -f "$STATE_FILE.tmp"
+    else
+        rm -f "$STATE_FILE.tmp"
+    fi
+    return 0
+}
+
+# Invoke a one-shot orchestrator cycle for the given wake reason.
+# Serialized via flock so overlapping cycles cannot double-spawn subagents;
+# deltas accumulate in the snapshot/health files, so a queued or running
+# cycle sees full current state rather than just the waking event.
+# Always returns 0 — a failed cycle must never kill the poller.
+run_wakeup_cycle() {
+    local reason="$1"
+    [ "$WAKEUP_ENABLED" = "1" ] || return 0
+
+    command -v flock &> /dev/null || { echo "[wakeup] WARNING: flock not found; cycle skipped"; return 0; }
+    command -v "$DEVIN_BIN" &> /dev/null || { echo "[wakeup] WARNING: '$DEVIN_BIN' not found (set ORCHESTRATOR_DEVIN_BIN); cycle skipped"; return 0; }
+    [ -f "$CYCLE_PROMPT_TEMPLATE" ] || { echo "[wakeup] WARNING: $CYCLE_PROMPT_TEMPLATE not found; cycle skipped"; return 0; }
+
+    # Verify the lock file is writable before opening the fd (a failed exec
+    # redirection would kill this script under set -e).
+    ( : >> "$WAKEUP_LOCK_FILE" ) 2>/dev/null || { echo "[wakeup] WARNING: cannot write lock file $WAKEUP_LOCK_FILE; cycle skipped"; return 0; }
+    if [ -z "$WAKEUP_LOCK_FD" ]; then
+        exec {WAKEUP_LOCK_FD}>"$WAKEUP_LOCK_FILE" || return 0
+    fi
+    if ! flock -n "$WAKEUP_LOCK_FD"; then
+        echo "[wakeup] another orchestrator cycle holds $WAKEUP_LOCK_FILE; skipping (deltas accumulate for the next cycle)"
+        return 0
+    fi
+
+    # Stamp invocation time so a dead `devin` auth or crashed cycle is
+    # noticeable: last_wakeup_invoked vs last_successful_cycle.
+    update_state_timestamp "last_wakeup_invoked"
+
+    # Build the concrete prompt from the template (substitutes repo identity
+    # and working directory; everything else is generic).
+    local prompt_file rc=0
+    prompt_file=$(mktemp "${TMPDIR:-/tmp}/orchestrator-cycle-XXXXXX.txt") || { flock -u "$WAKEUP_LOCK_FD"; return 0; }
+    sed -e "s|{{OWNER}}|$OWNER|g" \
+        -e "s|{{REPO}}|$REPO|g" \
+        -e "s|{{REPO_ROOT}}|$PWD|g" \
+        "$CYCLE_PROMPT_TEMPLATE" > "$prompt_file" || { rm -f "$prompt_file"; flock -u "$WAKEUP_LOCK_FD"; return 0; }
+
+    echo "[wakeup] delta detected ($reason); invoking orchestrator cycle via $DEVIN_BIN -p"
+    if [ -x "$SCRIPT_DIR/log-event.sh" ]; then
+        local details
+        details=$(jq -nc --arg reason "$reason" '{reason: $reason, phase: "started"}' 2>/dev/null || echo '{}')
+        "$SCRIPT_DIR/log-event.sh" action "orchestrator wake-up cycle started" "$details" || true
+    fi
+
+    # --respect-workspace-trust false is required: -p mode cannot show the
+    # workspace-trust prompt. The lock fd is held for the whole cycle and is
+    # released below (or automatically if this script dies).
+    "$DEVIN_BIN" -p --prompt-file "$prompt_file" --respect-workspace-trust false || rc=$?
+    rm -f "$prompt_file"
+    flock -u "$WAKEUP_LOCK_FD" || true
+
+    echo "[wakeup] cycle finished with exit code $rc"
+    if [ -x "$SCRIPT_DIR/log-event.sh" ]; then
+        local details
+        details=$(jq -nc --arg reason "$reason" --argjson rc "$rc" '{reason: $reason, exit_code: $rc}' 2>/dev/null || echo '{}')
+        "$SCRIPT_DIR/log-event.sh" action "orchestrator wake-up cycle finished" "$details" || true
+    fi
+
+    if [ "$rc" -eq 0 ]; then
+        update_state_timestamp "last_successful_cycle"
+    else
+        if [ -x "$SCRIPT_DIR/log-event.sh" ]; then
+            "$SCRIPT_DIR/log-event.sh" error "orchestrator wake-up cycle failed" \
+                "$(jq -nc --arg reason "$reason" --argjson rc "$rc" '{reason: $reason, exit_code: $rc}' 2>/dev/null || echo '{}')" || true
+        fi
+    fi
+    return 0
+}
 
 # Fetch open issues as a JSON array. Returns non-zero on any API/CLI failure
 # so callers can skip the cycle instead of treating errors as "no issues".
@@ -107,6 +212,7 @@ trap 'echo ""; echo "=== Orchestrator stopped ==="; exit 0' INT
 # Main polling loop
 while true; do
     echo "[heartbeat] $(date -u '+%Y-%m-%dT%H:%M:%SZ') issue poll cycle"
+    WAKE_REASONS=""
 
     # Fetch open issues; skip the cycle on failure (never treat errors as "no issues")
     if ISSUES=$(fetch_open_issues 2>/dev/null) && jq -e 'type == "array"' > /dev/null <<<"$ISSUES"; then
@@ -134,6 +240,10 @@ while true; do
             ISSUE_COUNT=$(jq 'length' <<<"$ISSUES")
 
             echo "[heartbeat] issues: $ISSUE_COUNT open | +$NEW_N new ~$CHG_N changed -$CLS_N closed"
+
+            if [ $((NEW_N + CHG_N + CLS_N)) -gt 0 ]; then
+                WAKE_REASONS="issues(+${NEW_N} new, ~${CHG_N} changed, -${CLS_N} closed)"
+            fi
 
             # Report deltas so the orchestrator wakes to act
             jq -r '.new[]     | "New issue detected: #\(.number) - \(.title)"' <<<"$DELTAS"
@@ -188,13 +298,39 @@ while true; do
                 if [ "$((CONFLICT_COUNT + CHECK_COUNT + DEPLOY_COUNT))" -gt 0 ]; then
                     echo "PR health issues detected - see $PR_HEALTH_FILE"
                     echo "TODO: Spawn a single PR-maintenance subagent (see pr-maintenance-prompt-template.md) if one is not already running"
+                    WAKE_REASONS="${WAKE_REASONS:+$WAKE_REASONS; }pr-health(${CONFLICT_COUNT} conflicts, ${CHECK_COUNT} failing checks, ${DEPLOY_COUNT} failed deployments)"
                 fi
             fi
         else
             echo "Warning: check-pr-health.sh not found or not executable in $SCRIPT_DIR"
         fi
+
+        # Unreviewed-PR detection on the same cadence (Phase 7 of the skill).
+        # Read-only; feeds the wake-up trigger and .unreviewed-prs.json.
+        if [ -x "$SCRIPT_DIR/check-unreviewed-prs.sh" ]; then
+            if "$SCRIPT_DIR/check-unreviewed-prs.sh" "$OWNER" "$REPO" "$STATE_FILE" > "$UNREVIEWED_FILE.tmp" 2>/dev/null \
+                && jq -e 'type == "object"' > /dev/null < "$UNREVIEWED_FILE.tmp"; then
+                mv "$UNREVIEWED_FILE.tmp" "$UNREVIEWED_FILE"
+                UNREVIEWED_COUNT=$(jq '.unreviewed_prs | length' "$UNREVIEWED_FILE" 2>/dev/null || echo 0)
+                echo "Unreviewed PRs: $UNREVIEWED_COUNT (see $UNREVIEWED_FILE)"
+                if [ "$UNREVIEWED_COUNT" -gt 0 ]; then
+                    echo "Unreviewed PRs detected - review subagent needed (see pr-review-prompt-template.md)"
+                    WAKE_REASONS="${WAKE_REASONS:+$WAKE_REASONS; }unreviewed-prs($UNREVIEWED_COUNT)"
+                fi
+            else
+                rm -f "$UNREVIEWED_FILE.tmp"
+                echo "Warning: unreviewed-PR check failed; keeping previous $UNREVIEWED_FILE"
+            fi
+            jq --arg time "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '.last_unreviewed_prs_poll = $time' "$STATE_FILE" > "$STATE_FILE.tmp" && mv "$STATE_FILE.tmp" "$STATE_FILE"
+        fi
         LAST_PR_POLL=$NOW
         jq --arg time "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '.last_pr_health_poll = $time' "$STATE_FILE" > "$STATE_FILE.tmp" && mv "$STATE_FILE.tmp" "$STATE_FILE"
+    fi
+
+    # Event-driven wake-up: invoke a one-shot orchestrator cycle when any
+    # delta was detected this iteration (no-op unless ORCHESTRATOR_WAKEUP=1).
+    if [ -n "$WAKE_REASONS" ]; then
+        run_wakeup_cycle "$WAKE_REASONS"
     fi
 
     # Update last poll time
