@@ -148,9 +148,11 @@ Set `ORCHESTRATOR_WAKEUP=1` to decouple detection from action: whenever a delta 
 ORCHESTRATOR_WAKEUP=1 ./long-running-orchestrator.sh adrianmikula AgentSkills 60 300
 ```
 
-- Cycles are serialized with `flock` (default lock `/tmp/orchestrator-<owner>-<repo>.lock`, override with `ORCHESTRATOR_WAKEUP_LOCK`); a wake-up arriving while a cycle runs is skipped because deltas accumulate in the snapshot/health files.
+- Cycles are serialized with `flock` (default lock `/tmp/orchestrator-<owner>-<repo>.lock`, override with `ORCHESTRATOR_WAKEUP_LOCK`); a wake-up arriving while a cycle runs is skipped, and detection baselines are held so the same deltas re-fire on the next poll rather than being lost.
+- All wake triggers are edge-triggered: issue deltas diff against `.issue-snapshot.json`, while PR-health and unreviewed-PR items are fingerprinted into `.pr-health-seen.json` / `.unreviewed-prs-seen.json` and only wake when the detected set *changes*. A persistent condition (failing check awaiting a human, unreviewed draft PR) fires one cycle, not one every `PR_INTERVAL`.
 - The prompt comes from `cycle-prompt.txt` with `{{OWNER}}`, `{{REPO}}`, `{{REPO_ROOT}}` substituted per invocation. `devin -p` runs with `--respect-workspace-trust false` (required — `-p` cannot show the trust prompt).
 - The devin binary defaults to `devin`; override with `ORCHESTRATOR_DEVIN_BIN`.
+- Each cycle runs under `timeout` (default 1800s, override with `ORCHESTRATOR_WAKEUP_TIMEOUT`; `0` disables) so a hung `devin -p` cannot stall the poll loop — a timeout kills the cycle, releases the lock, and is logged as an error event.
 - The script stamps `last_wakeup_invoked` in the state file on each cycle start and `last_successful_cycle` when the cycle exits 0. If invoked timestamps advance but successful ones do not, cycles are failing — the poller-alive-but-nothing-acts failure mode.
 - Cycle start/finish/failure is appended to the event log via `log-event.sh`.
 - **Prerequisite**: `devin -p` cannot answer permission prompts — pre-approve commands via `permissions.allow`/`deny`/`ask` in `.devin/config.json` (or `.devin/config.local.json`) and install the custom subagent profiles in `agent-profiles/` before enabling. See the "Event-Driven Wake-Up Pattern" section in `../Skill.md`.
@@ -160,7 +162,7 @@ ORCHESTRATOR_WAKEUP=1 ./long-running-orchestrator.sh adrianmikula AgentSkills 60
 - GitHub CLI (`gh`) installed and authenticated (`gh auth login` or `GH_TOKEN` env var)
 - `jq` installed
 - `flock` and `devin` CLI only required when `ORCHESTRATOR_WAKEUP=1`
-- State files will be created: `.orchestrator-state.json`, `.processed-issues.txt`, `.issue-snapshot.json`, `.pr-health.json`, `.unreviewed-prs.json`
+- State files will be created: `.orchestrator-state.json`, `.processed-issues.txt`, `.issue-snapshot.json`, `.pr-health.json`, `.unreviewed-prs.json`, plus `.pr-health-seen.json` / `.unreviewed-prs-seen.json` wake fingerprints when wake-up is enabled
 
 **Features:**
 - Polls for issue deltas at configurable intervals (default: 5 minutes), diffing the live issue set against `.issue-snapshot.json` rather than an ever-growing processed list
@@ -170,6 +172,7 @@ ORCHESTRATOR_WAKEUP=1 ./long-running-orchestrator.sh adrianmikula AgentSkills 60
 - Prints a `[heartbeat]` line every poll cycle for transparency
 - Polls PR health (conflicts, failing checks, failed deployments) on a separate interval (default: 5 minutes)
 - Polls for unreviewed open PRs on the same PR-health interval via `check-unreviewed-prs.sh`, writing `.unreviewed-prs.json` and stamping `last_unreviewed_prs_poll` in the state file
+- Wake triggers are all edge-triggered: PR-health and unreviewed-PR wake reasons fire only when the detected item set changes vs `.pr-health-seen.json` / `.unreviewed-prs-seen.json`, so persistent conditions do not re-fire cycles
 - Tracks processed issues to avoid duplicate subagent spawns
 - Maintains state file for active subagents and the PR-maintenance agent
 - Graceful shutdown on Ctrl+C

@@ -10,6 +10,8 @@
 #   ORCHESTRATOR_WAKEUP=0|1        enable/disable wake-up cycles (default 0)
 #   ORCHESTRATOR_WAKEUP_LOCK=path  lock file (default /tmp/orchestrator-<owner>-<repo>.lock)
 #   ORCHESTRATOR_DEVIN_BIN=name    devin CLI binary (default "devin")
+#   ORCHESTRATOR_WAKEUP_TIMEOUT=s  max seconds per cycle before it is killed
+#                                  (default 1800; 0 disables the timeout)
 
 set -e
 
@@ -47,6 +49,13 @@ PR_HEALTH_FILE=".pr-health.json"
 # (new / changed / closed) instead of an ever-growing processed list.
 SNAPSHOT_FILE=".issue-snapshot.json"
 UNREVIEWED_FILE=".unreviewed-prs.json"
+# Edge-trigger baselines for the level-triggered detectors: canonical
+# fingerprints of the last acknowledged PR-health / unreviewed-PR item sets.
+# A wake fires only when the set changes, so a persistent condition (failing
+# check awaiting a human, unreviewed draft PR) does not re-fire a paid cycle
+# every PR_INTERVAL.
+PR_HEALTH_SEEN_FILE=".pr-health-seen.json"
+UNREVIEWED_SEEN_FILE=".unreviewed-prs-seen.json"
 LAST_PR_POLL=0
 BASELINED=0
 
@@ -74,6 +83,12 @@ WAKEUP_LOCK_FILE=${ORCHESTRATOR_WAKEUP_LOCK:-"/tmp/orchestrator-${OWNER}-${REPO}
 CYCLE_PROMPT_TEMPLATE="$SCRIPT_DIR/cycle-prompt.txt"
 DEVIN_BIN=${ORCHESTRATOR_DEVIN_BIN:-devin}
 WAKEUP_LOCK_FD=""
+WAKEUP_TIMEOUT=${ORCHESTRATOR_WAKEUP_TIMEOUT:-1800}
+# Non-numeric timeout values fall back to the default; 0 disables the timeout.
+case "$WAKEUP_TIMEOUT" in ''|*[!0-9]*) WAKEUP_TIMEOUT=1800 ;; esac
+# Set to 1 by run_wakeup_cycle once a cycle is actually launched; the poll
+# loop uses it to decide whether detection baselines may advance.
+WAKE_CYCLE_INVOKED=0
 
 # Update a timestamp field in the state file; best-effort, never fails.
 update_state_timestamp() {
@@ -97,6 +112,7 @@ run_wakeup_cycle() {
     [ "$WAKEUP_ENABLED" = "1" ] || return 0
 
     command -v flock &> /dev/null || { echo "[wakeup] WARNING: flock not found; cycle skipped"; return 0; }
+    command -v timeout &> /dev/null || { echo "[wakeup] WARNING: timeout not found (coreutils); cycle skipped"; return 0; }
     command -v "$DEVIN_BIN" &> /dev/null || { echo "[wakeup] WARNING: '$DEVIN_BIN' not found (set ORCHESTRATOR_DEVIN_BIN); cycle skipped"; return 0; }
     [ -f "$CYCLE_PROMPT_TEMPLATE" ] || { echo "[wakeup] WARNING: $CYCLE_PROMPT_TEMPLATE not found; cycle skipped"; return 0; }
 
@@ -134,7 +150,14 @@ run_wakeup_cycle() {
     # --respect-workspace-trust false is required: -p mode cannot show the
     # workspace-trust prompt. The lock fd is held for the whole cycle and is
     # released below (or automatically if this script dies).
-    "$DEVIN_BIN" -p --prompt-file "$prompt_file" --respect-workspace-trust false || rc=$?
+    # The cycle runs under `timeout` so a hung `devin -p` cannot stall the
+    # poll loop (and all detection) forever; rc 124/137 flow into the error
+    # path below. `timeout 0` means no timeout. WAKE_CYCLE_INVOKED marks that
+    # the wake was consumed: detection baselines advance even if the cycle
+    # later fails or times out.
+    WAKE_CYCLE_INVOKED=1
+    timeout --kill-after=30 "$WAKEUP_TIMEOUT" \
+        "$DEVIN_BIN" -p --prompt-file "$prompt_file" --respect-workspace-trust false || rc=$?
     rm -f "$prompt_file"
     flock -u "$WAKEUP_LOCK_FD" || true
 
@@ -148,8 +171,12 @@ run_wakeup_cycle() {
     if [ "$rc" -eq 0 ]; then
         update_state_timestamp "last_successful_cycle"
     else
+        local fail_msg="orchestrator wake-up cycle failed"
+        if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then
+            fail_msg="orchestrator wake-up cycle timed out after ${WAKEUP_TIMEOUT}s"
+        fi
         if [ -x "$SCRIPT_DIR/log-event.sh" ]; then
-            "$SCRIPT_DIR/log-event.sh" error "orchestrator wake-up cycle failed" \
+            "$SCRIPT_DIR/log-event.sh" error "$fail_msg" \
                 "$(jq -nc --arg reason "$reason" --argjson rc "$rc" '{reason: $reason, exit_code: $rc}' 2>/dev/null || echo '{}')" || true
         fi
     fi
@@ -213,6 +240,13 @@ trap 'echo ""; echo "=== Orchestrator stopped ==="; exit 0' INT
 while true; do
     echo "[heartbeat] $(date -u '+%Y-%m-%dT%H:%M:%SZ') issue poll cycle"
     WAKE_REASONS=""
+    WAKE_CYCLE_INVOKED=0
+    # Pending baselines: committed only after the wake decision below, so a
+    # skipped wake (flock contention, missing devin) re-detects the same
+    # deltas on the next poll instead of losing them.
+    SNAPSHOT_PENDING=""
+    PR_HEALTH_NORM_PENDING=""
+    UNREVIEWED_NORM_PENDING=""
 
     # Fetch open issues; skip the cycle on failure (never treat errors as "no issues")
     if ISSUES=$(fetch_open_issues 2>/dev/null) && jq -e 'type == "array"' > /dev/null <<<"$ISSUES"; then
@@ -258,7 +292,8 @@ while true; do
                     echo "Issue #$issue_num already has an active subagent; skipping spawn"
                     continue
                 fi
-                echo "$issue_num" >> "$PROCESSED_FILE"
+                grep -qx "$issue_num" "$PROCESSED_FILE" 2>/dev/null \
+                    || echo "$issue_num" >> "$PROCESSED_FILE"
                 echo "TODO: Create worktree and spawn subagent for issue #$issue_num"
                 # This is where the orchestrator would:
                 # 1. Create a worktree at .worktrees/issue-$issue_num
@@ -268,8 +303,10 @@ while true; do
                 # 5. Notify via Slack
             done
 
-            # Persist the new snapshot only after a successful fetch+diff
-            write_issue_snapshot "$ISSUES"
+            # Defer persisting the new snapshot until after the wake decision:
+            # if the wake is skipped (flock contention) the old snapshot stays
+            # so the next poll re-detects these deltas.
+            SNAPSHOT_PENDING=1
         fi
     else
         echo "[heartbeat] $(date -u '+%Y-%m-%dT%H:%M:%SZ') WARNING: issue fetch failed or returned non-JSON; skipping issue check (snapshot preserved)"
@@ -295,11 +332,22 @@ while true; do
                 CHECK_COUNT=$(jq '.failing_checks | length' "$PR_HEALTH_FILE" 2>/dev/null || echo 0)
                 DEPLOY_COUNT=$(jq '.failed_deployments | length' "$PR_HEALTH_FILE" 2>/dev/null || echo 0)
                 echo "PR health: $CONFLICT_COUNT conflicts, $CHECK_COUNT failing checks, $DEPLOY_COUNT failed deployments"
+                # Edge-triggered wake: fingerprint the detected item set and
+                # compare it with the last acknowledged set. These conditions
+                # are level-triggered (a failing check awaiting a human stays
+                # failing), so without this diff every PR_INTERVAL would
+                # re-fire a paid cycle for the same unchanged set.
+                PR_HEALTH_NORM=$(jq -cS '[(.conflicts // [])[], (.failing_checks // [])[], (.failed_deployments // [])[]] | sort' \
+                    "$PR_HEALTH_FILE" 2>/dev/null || echo '[]')
+                PR_HEALTH_SEEN_PREV=$(cat "$PR_HEALTH_SEEN_FILE" 2>/dev/null || true)
                 if [ "$((CONFLICT_COUNT + CHECK_COUNT + DEPLOY_COUNT))" -gt 0 ]; then
                     echo "PR health issues detected - see $PR_HEALTH_FILE"
                     echo "TODO: Spawn a single PR-maintenance subagent (see pr-maintenance-prompt-template.md) if one is not already running"
-                    WAKE_REASONS="${WAKE_REASONS:+$WAKE_REASONS; }pr-health(${CONFLICT_COUNT} conflicts, ${CHECK_COUNT} failing checks, ${DEPLOY_COUNT} failed deployments)"
+                    if [ "$PR_HEALTH_NORM" != "$PR_HEALTH_SEEN_PREV" ]; then
+                        WAKE_REASONS="${WAKE_REASONS:+$WAKE_REASONS; }pr-health(${CONFLICT_COUNT} conflicts, ${CHECK_COUNT} failing checks, ${DEPLOY_COUNT} failed deployments)"
+                    fi
                 fi
+                PR_HEALTH_NORM_PENDING="$PR_HEALTH_NORM"
             fi
         else
             echo "Warning: check-pr-health.sh not found or not executable in $SCRIPT_DIR"
@@ -313,10 +361,18 @@ while true; do
                 mv "$UNREVIEWED_FILE.tmp" "$UNREVIEWED_FILE"
                 UNREVIEWED_COUNT=$(jq '.unreviewed_prs | length' "$UNREVIEWED_FILE" 2>/dev/null || echo 0)
                 echo "Unreviewed PRs: $UNREVIEWED_COUNT (see $UNREVIEWED_FILE)"
+                # Edge-triggered wake, same semantics as PR health above:
+                # only a change in the unreviewed-PR set re-fires a cycle.
+                UNREVIEWED_NORM=$(jq -cS '[.unreviewed_prs // [] | .[]] | sort_by(.number)' \
+                    "$UNREVIEWED_FILE" 2>/dev/null || echo '[]')
+                UNREVIEWED_SEEN_PREV=$(cat "$UNREVIEWED_SEEN_FILE" 2>/dev/null || true)
                 if [ "$UNREVIEWED_COUNT" -gt 0 ]; then
                     echo "Unreviewed PRs detected - review subagent needed (see pr-review-prompt-template.md)"
-                    WAKE_REASONS="${WAKE_REASONS:+$WAKE_REASONS; }unreviewed-prs($UNREVIEWED_COUNT)"
+                    if [ "$UNREVIEWED_NORM" != "$UNREVIEWED_SEEN_PREV" ]; then
+                        WAKE_REASONS="${WAKE_REASONS:+$WAKE_REASONS; }unreviewed-prs($UNREVIEWED_COUNT)"
+                    fi
                 fi
+                UNREVIEWED_NORM_PENDING="$UNREVIEWED_NORM"
             else
                 rm -f "$UNREVIEWED_FILE.tmp"
                 echo "Warning: unreviewed-PR check failed; keeping previous $UNREVIEWED_FILE"
@@ -331,6 +387,25 @@ while true; do
     # delta was detected this iteration (no-op unless ORCHESTRATOR_WAKEUP=1).
     if [ -n "$WAKE_REASONS" ]; then
         run_wakeup_cycle "$WAKE_REASONS"
+    fi
+
+    # Commit detection baselines only when the pending wake was consumed
+    # (a cycle was actually launched), wake-up is disabled, or nothing was
+    # pending. If a wake was requested but skipped — e.g. flock contention
+    # or a missing devin binary — the baselines stay put so the next poll
+    # re-detects the same deltas instead of losing them.
+    if [ -z "$WAKE_REASONS" ] || [ "$WAKEUP_ENABLED" != "1" ] || [ "$WAKE_CYCLE_INVOKED" = "1" ]; then
+        if [ -n "$SNAPSHOT_PENDING" ]; then
+            write_issue_snapshot "$ISSUES"
+        fi
+        if [ -n "$PR_HEALTH_NORM_PENDING" ]; then
+            printf '%s\n' "$PR_HEALTH_NORM_PENDING" > "$PR_HEALTH_SEEN_FILE"
+        fi
+        if [ -n "$UNREVIEWED_NORM_PENDING" ]; then
+            printf '%s\n' "$UNREVIEWED_NORM_PENDING" > "$UNREVIEWED_SEEN_FILE"
+        fi
+    elif [ "$WAKEUP_ENABLED" = "1" ]; then
+        echo "[heartbeat] wake-up skipped; baselines held so pending deltas re-fire on the next poll"
     fi
 
     # Update last poll time
