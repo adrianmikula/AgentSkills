@@ -7,6 +7,15 @@
       "start_time": "2026-11-09T12:00:00Z",
       "status": "running",
       "last_check": "2026-11-09T12:05:00Z"
+    },
+    {
+      "issue_number": 44,
+      "branch_name": "feature/issue-44-orphaned-server",
+      "worktree_path": "/path/to/worktree-44",
+      "start_time": "2026-11-09T12:30:00Z",
+      "status": "blocked",
+      "last_check": "2026-11-09T12:40:00Z",
+      "blocked_on": "dec-2026-11-09-001"
     }
   ],
   "pr_maintenance_agent": {
@@ -134,6 +143,38 @@
       "unblocks_when": "human provides credentials or performs the step manually",
       "triaged_at": "2026-11-09T12:20:00Z",
       "last_recheck": "2026-11-09T12:20:00Z"
+    }
+  ],
+  "pending_human_decisions": [
+    {
+      "id": "dec-2026-11-09-001",
+      "type": "subagent-escalation",
+      "issue_number": 44,
+      "pr_number": null,
+      "decision": "wire or remove orphaned premium-mcp-server module",
+      "options": ["wire it into the community tier", "remove the module", "defer"],
+      "recommendation": "remove — no consumers",
+      "raised_by": "subagent:issue-44",
+      "raised_at": "2026-11-09T12:40:00Z",
+      "status": "awaiting-human",
+      "human_answer": null,
+      "answered_at": null,
+      "applied_via": null
+    },
+    {
+      "id": "dec-2026-11-09-002",
+      "type": "issue-triage",
+      "issue_number": 38,
+      "pr_number": null,
+      "decision": "community MCP tier defaults to PREMIUM + deprecated stubs (licensing/premium-feature-flag decision)",
+      "options": ["keep PREMIUM default", "gate behind community feature flag", "deprecate stubs"],
+      "recommendation": "gate behind community feature flag",
+      "raised_by": "triage",
+      "raised_at": "2026-11-09T11:50:00Z",
+      "status": "applied",
+      "human_answer": "gate behind community feature flag",
+      "answered_at": "2026-11-09T12:10:00Z",
+      "applied_via": "subagent:issue-38"
     }
   ],
   "last_poll": "2026-11-09T12:00:00Z",

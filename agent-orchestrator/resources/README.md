@@ -196,6 +196,7 @@ Template for creating subagent prompts with all required sections:
 - Authentication recipe
 - Command restrictions
 - Failure conditions
+- Decision Boundaries (what the subagent may decide vs must escalate to the human)
 - Expected output format
 
 ### pr-maintenance-prompt-template.md
@@ -228,6 +229,7 @@ Slack notification templates for:
 ### github-templates.md
 GitHub issue/PR templates for:
 - Triage comment posted on human-blocked issues (blocking dependency + unblock path)
+- "Decision needed" comment posted for pending human decisions (options, recommendation, unblock path)
 
 ### example-session.md
 Complete example of an orchestrator session showing:
@@ -251,6 +253,7 @@ Example state file format for reconstructing full orchestration context on sessi
 - Worktree inventory: path, branch, linked issue, purpose, last-seen timestamp
 - Disk headroom: available GB, warn-below threshold, last check
 - Human-blocked items: type, PR/issue number, reason, detail, since, escalation channel
+- `pending_human_decisions`: open/resolved human-decision escalations (id, type, issue/PR, decision, options, recommendation, status, answer/applied_via)
 - Last poll and last PR-health-poll timestamps
 
 The file is updated on every orchestration event; see "State Management" in `../Skill.md` for semantics.
