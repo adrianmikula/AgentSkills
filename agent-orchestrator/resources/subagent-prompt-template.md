@@ -32,6 +32,27 @@ You are a subagent working on GitHub issue #<issue-number>: "<issue-title>"
 - **File-tool staleness**: After any `git checkout` in your worktree, verify changes with `git status` or `git show` - file tools may hold stale buffers
 - **Worktree reuse**: If this issue requires multiple PRs, reuse the same worktree and switch branches with `git checkout -b <branch> origin/main` between PRs
 
+## Decision Boundaries
+- You MAY decide: trivial/cosmetic matters, and any decision already settled by a
+  documented project convention (AGENTS.md, ADR, .conventions/, CI-enforced rule).
+- You MUST stop and escalate via the orchestrator (which relays to the human via
+  Slack and comments on the issue/PR) before making ANY of the following, even if
+  technically executable with approved commands:
+  - architectural decisions (module boundaries, new abstractions/patterns)
+  - licensing / premium-vs-community / feature-flag decisions
+  - changes to ADRs, decision records, or documented architecture
+  - deleting, moving, or restructuring repo layout, submodules, gitlinks, or directories
+  - authN/authZ/security-model changes
+  - public API, schema, or data-contract changes
+  - resolving ambiguity where the issue itself hedges ("or", "decide", "needs a decision")
+- When escalating, report: the decision, the options you identified, your recommendation
+  with rationale, and what you will do once the human answers. Do NOT pick an option
+  unilaterally.
+- Never escalate trivial/cosmetic calls (naming, formatting, comment wording, test
+  organization, internal refactors with no behavior change, equivalent-implementation
+  choices). If unsure whether a decision is settled, escalate — "if unsure, plan the
+  decision with the human".
+
 ## Approved Commands
 The following commands are pre-approved and should be run without asking for permission:
 - git: git status, git add, git commit, git push, git checkout, git branch, git worktree

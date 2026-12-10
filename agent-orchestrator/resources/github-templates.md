@@ -16,3 +16,19 @@ Post this comment on an issue classified as human-blocked during Phase 1 triage.
 
 _Automated triage by the agent-orchestrator. Reply on this issue or via Slack to unblock._
 ```
+
+## Decision Needed (Pending Human Decision)
+
+Post this comment whenever a decision requires human input — whether surfaced at triage or mid-work by a subagent. Record the decision in the state file's `pending_human_decisions` section (schema in `state-file-example.json`) before or immediately after posting.
+
+```
+❓ **Decision needed — agent-orchestrator**
+
+**Decision:** <the decision that must be made>
+**Context:** <issue/PR number and why this decision surfaced>
+**Options identified:** <list the defensible options>
+**Recommendation:** <recommendation with rationale, or "none">
+**What happens next:** Once answered, the agent will <concrete next action>. Reply on this issue/PR or via Slack.
+
+_Automated escalation by the agent-orchestrator (pending decision `<id>`)._
+```
