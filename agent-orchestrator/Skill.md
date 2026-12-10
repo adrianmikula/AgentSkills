@@ -234,7 +234,8 @@ long-running-orchestrator.sh (bash, free)
 3. **Check for duplicates**: Verify that no active subagent is already working on the issue
 4. **Triage** each issue before scheduling it (see Triage Classification below):
    - **Code-actionable**: An agent can make progress with only repo access and approved commands — proceed to prioritization
-   - **Human-blocked**: Requires something only a human can provide (credentials, dashboard/external-service access, a business/product decision, an ordering constraint on other work, or production-impact approval) — do NOT spawn a subagent; follow the blocked-issue handling below
+   - **Human-blocked**: Requires something only a human can provide (credentials, dashboard/external-service access, an architectural/business/product decision, an ordering constraint on other work, or production-impact approval) — do NOT spawn a subagent; follow the blocked-issue handling below
+   - Before classifying, check whether a covering convention or upstream contract settles any decision the issue embeds; if so, classify code-actionable and note the authority in the dispatch prompt (see Decision-Classification Rubric below)
 5. **Handle human-blocked issues**:
    - Post a triage comment on the issue stating the dependency and what unblocks it (use the template in `resources/github-templates.md`)
    - Record the blocked classification and reason in the state file's `human_blocked` section (see `resources/state-file-example.json`)
@@ -269,6 +270,36 @@ For human-blocked issues:
 4. **Do not burn agent resources**: never spawn a subagent for a human-blocked issue
 
 **Re-check behavior**: On each polling cycle, re-evaluate `human_blocked` issues when blocking conditions may have changed — e.g., a human replies on the issue or via Slack, a prerequisite issue/PR is merged or closed, or credentials/access are confirmed available. When the block clears, remove the entry from `human_blocked` and return the issue to the normal Phase 1 queue.
+
+### Decision-Classification Rubric
+
+The skill must distinguish **settled** decisions from **open** ones — not just "agent vs human". Apply this rubric at triage *and* mid-work whenever a subagent hits a choice it can technically execute but should not decide unilaterally.
+
+| Class | Definition | Handling |
+|-------|------------|----------|
+| **Convention-covered** | The decision is already settled by an explicit project convention: `.conventions/` state, AGENTS.md rules, an existing ADR, a lint/CI-enforced rule, or a `code-conventions-aligner` catalog entry | Proceed; cite the convention in the PR body. Never block. |
+| **Upstream-settled** | The decision is settled by a relevant upstream contract (OpenRewrite recipe, Eclipse Transformer, vendor API spec) per the `upstream-reference` skill's alignment report | Proceed per the contract; record the upstream + version consulted in the PR body |
+| **Human decision required** | Architectural, licensing, product-direction, security/auth-posture, public-API, or repo-structure decisions with multiple defensible answers and no covering convention/contract | Block or escalate — never let the subagent choose |
+
+**Pre-flight check (before triage):** For each target repo, check for `.conventions/` (the `code-conventions-aligner` operational mode), AGENTS.md decision rules (e.g., "architectural decisions require human approval"), and any `upstream-reference` alignment report that already exists for the repo. Load these before classifying issues so convention-covered and upstream-settled decisions are recognized as such.
+
+**Triage step:** Before classifying an issue, determine whether a covering convention or upstream contract settles the decision it embeds. An issue can describe concrete work (delete a submodule, renumber ADRs) while silently embedding an open decision (should it exist? which numbers?). If the decision is settled, classify **code-actionable** and note the authority (convention or upstream + version) in the dispatch prompt so the subagent cites it in the PR body.
+
+**High-stakes indicators** (non-exhaustive — any of these with no covering authority means human decision required): changes to licensing/module boundaries, feature flags, ADRs or decision records, deleting/moving repo structure, submodules, gitlinks, or directories, authN/authZ/session/security-model changes, public API/schema/data-contract changes, dependency-policy changes (adding/removing major deps), and issue text that hedges ("wire it or remove it", "needs a decision", "decide whether").
+
+**Trivial exemption (critical):** naming, formatting, comment/doc wording, test organization, internal refactors with no behavior change, and choosing between equivalent implementations must NOT escalate — if every ambiguous call escalated, the skill would be unusable. When unsure whether a decision is settled, escalate: "if unsure, plan the decision with the human" (the `code-conventions-aligner` AI Autonomy catalog).
+
+**Never block on:** trivial/cosmetic decisions; convention-covered decisions (proceed and cite the authority); upstream-settled decisions (implement the contract and record upstream/version in the PR body). **Block/ask only on:** genuinely open high-stakes decisions with multiple defensible answers and no covering authority.
+
+### Mid-Work Escalations and Pending Decisions
+
+Subagents must escalate decisions they can technically execute but should not decide (see the Decision Boundaries section in `resources/subagent-prompt-template.md`). The orchestrator handles escalations as follows:
+
+1. **Record immediately**: Add an entry to `pending_human_decisions` in the state file on every escalation (schema in `resources/state-file-example.json`); update-on-every-event semantics apply.
+2. **Post a "decision needed" comment** on the linked issue or PR (template in `resources/github-templates.md`) and notify via Slack.
+3. **Keep the subagent blocked, not dead**: Leave it in `active_subagents` with `status: "blocked"` and `blocked_on: "<decision-id>"`; never respawn a subagent for the same issue while it waits (dedup rules apply).
+4. **Re-check on each poll**: Look for human replies on the linked issue/PR/Slack thread. When answered, record `human_answer`/`answered_at`, relay the answer to the waiting subagent, and mark the entry `applied` via `applied_via`. If the subagent already finished, mark the entry `obsolete` instead.
+5. **Escalation types**: `issue-triage` (decision surfaced during Phase 1), `subagent-escalation` (decision surfaced mid-work), `pr-comment` (decision surfaced on an open PR, e.g., a "decision needed" review comment or deferred call like a techdebt note).
 
 ### Phase 2: Allocate Resources
 
@@ -424,7 +455,8 @@ Workflow:
 
 Maintain a single persistent state file (e.g., `.orchestrator-state.json`) so a new or restarted session can reconstruct full orchestration context without relying on chat memory. See `resources/state-file-example.json` for the format. The state file is the source of truth; the example file documents every supported section:
 
-- **`active_subagents`**: Running issue subagents — issue number, branch, worktree path, start time, status, last check
+- **`active_subagents`**: Running issue subagents — issue number, branch, worktree path, start time, status (`running`/`blocked`), last check, `blocked_on` (pending-decision id) when awaiting a human decision
+- **`pending_human_decisions`**: Open and recently resolved human-decision escalations — id, type (`issue-triage`/`subagent-escalation`/`pr-comment`), issue/PR numbers, the decision, options, recommendation, raised_by/at, status (`awaiting-human`/`answered`/`applied`/`obsolete`), human_answer/answered_at/applied_via
 - **`pr_maintenance_agent`**: The single PR-maintenance subagent — assigned items, blocked items, status, last check
 - **`open_issues`**: Snapshot of open issues from the last issue poll — number, title, labels, status (`open`/`dispatched`/`deferred`/`blocked`), assigned-subagent flag, dependency blockers
 - **`in_flight_prs`**: Open PRs under orchestration — PR/issue numbers, branch, worktree path, URL, status (`open`/`checks-failing`/`conflict`/`needs-review`), head SHA, last check
@@ -656,6 +688,7 @@ When orchestrator completes a session:
 - You want to track work status via Slack
 - You're running on resource-constrained hardware
 - You need to optimize for cost over speed
+- You want agents to escalate architectural/high-stakes decisions (licensing, ADRs, repo structure, auth/security, public contracts) to humans instead of deciding unilaterally — see Decision-Classification Rubric
 
 ---
 
