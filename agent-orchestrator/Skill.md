@@ -67,6 +67,7 @@ Orchestrators must ensure subagents have the permissions they need to complete t
 - **Scope control**: Subagents should only have access to commands needed for their specific task
 - **Security boundary**: Never approve destructive commands (rm -rf, DROP TABLE, etc.) without explicit human confirmation
 - **Human authority**: Orchestrators must NEVER modify the approved command list directly; only the human can add/remove approved commands
+- **Unattended pre-approval**: Background subagents and `devin -p` cycles cannot answer permission prompts — unapproved tools are auto-denied. The approved-commands list in prompt text is not sufficient on its own; also encode it in config: `permissions.allow` / `permissions.deny` / `permissions.ask` in `.devin/config.json` (committed, shared with the team) or `.devin/config.local.json` (local override), using rule patterns like `Exec(gh)`, `Exec(git)`, `Exec(node --test)` alongside `Read(**)`/`Write(**)` path rules. Keep `deny` rules for the universal blacklist above. Pair this with custom subagent profiles (`resources/agent-profiles/`) whose `allowed-tools` frontmatter scopes which tools a worker can even attempt.
 - **Universal blacklist**: Inline bash, powershell, python, or cmd commands are always blacklisted. Additionally, the following risky commands are always blacklisted:
   - **Destructive system commands**: `rm -rf`, `rm -fr`, `rm -r`, `rm -f` with wildcards (e.g., `rm -rf *`, `rm -rf /`, `rm -rf ~`), `dd`, `mkfs`, `fdisk`, `parted`, any command that could cause data loss or system damage
   - **Risky git commands**: `git push --force`, `git push -f`, `git rebase`, `git branch -d`, `git branch -D`, `git reset --hard`, `git clean -fd`, `git clean -fdx`, or any command that would rewrite public history or delete branches without human approval
@@ -174,10 +175,50 @@ Based on proven orchestration runs, follow these patterns:
 - **Include auth recipe**: Embed the exact commands needed for git push and PR creation
 
 #### Long-Running Orchestrator
-- **Poll continuously**: Run as a long-running thread, polling every 5 minutes for new issues
-- **Auto-spawn agents**: When new issues appear, automatically create worktree agents
-- **Follow AGENTS.md**: Adhere to repository-specific orchestration guidelines
-- **Stay responsive**: Continue polling even while subagents are running
+
+The orchestrator is a **stateless reconcile-and-act cycle**, not a persistent thread. Every agent session starts blank; the state file (`.orchestrator-state.json`) plus the append-only event log (`.orchestrator-events.log`) are the orchestrator's memory. Each wake-up must:
+
+1. Load the state file and event log
+2. Reconcile against live GitHub state (issues, PRs, `git worktree list`) — treat state entries as possibly stale
+3. Act on everything pending (triage, dispatch, review, PR-health, merge cleanup)
+4. Update the state file and event log on every action, then exit
+
+Two ways to drive cycles:
+
+- **Event-driven wake-up (recommended)**: `resources/long-running-orchestrator.sh` stays a dumb bash poller — it diffs issues, PR health, and unreviewed PRs every interval and, only when a delta exists, invokes a one-shot `devin -p` cycle (see below). Idle time costs $0 and the poller can run under systemd/cron so it survives reboots and session death.
+- **Persistent interactive thread**: an agent session that polls on an interval and acts inline. Simpler to set up but dies with the session — a dead poller means silent detection-without-action until someone notices.
+
+Either way: **auto-spawn agents** when work appears, **follow AGENTS.md**, and **stay responsive** — never block a cycle waiting on subagents; background subagents report back asynchronously.
+
+##### Event-Driven Wake-Up Pattern
+
+Detection and action are decoupled: the poll script detects, a fresh agent cycle acts.
+
+```
+long-running-orchestrator.sh (bash, free)
+   │ every interval: gh issue list → diff vs snapshot
+   │ every PR interval: check-pr-health.sh + check-unreviewed-prs.sh
+   │
+   ├─ no delta → sleep, repeat. Cost: $0
+   │
+   └─ delta found (new/changed/closed issue, PR-health item, unreviewed PR)
+        │
+        ▼
+   flock /tmp/orchestrator-<owner>-<repo>.lock   ← serialize cycles
+   devin -p --prompt-file <rendered cycle-prompt.txt> --respect-workspace-trust false
+        │
+        ▼
+   Fresh stateless session: read state+log → reconcile vs live GitHub
+   → act (triage → worktree → subagent → state/log updates) → exit
+```
+
+- **Enable**: `ORCHESTRATOR_WAKEUP=1 ./long-running-orchestrator.sh <owner> <repo> [issue-interval] [pr-interval]`. Default is detection-only (unchanged behavior). Optional env vars: `ORCHESTRATOR_WAKEUP_LOCK` (lock path), `ORCHESTRATOR_DEVIN_BIN` (binary name), `ORCHESTRATOR_WAKEUP_TIMEOUT` (per-cycle timeout in seconds, default 1800, `0` disables — a hung `devin -p` is killed so it cannot stall the poll loop).
+- **Cycle prompt**: `resources/cycle-prompt.txt` is the template; the script substitutes `{{OWNER}}`, `{{REPO}}`, `{{REPO_ROOT}}` into a temp file per invocation. Edit the template to change what a cycle does.
+- **flock mutual exclusion**: overlapping cycles would double-spawn subagents. `flock -n` skips a wake-up while another cycle holds the lock; detection baselines (`.issue-snapshot.json`, `.pr-health-seen.json`, `.unreviewed-prs-seen.json`) are only committed after a wake is consumed, so the skipped deltas re-fire on a later poll instead of being lost.
+- **Edge-triggered wake reasons**: all triggers fire only on *change* — issue deltas diff against the snapshot, and PR-health/unreviewed-PR item sets are fingerprinted into `.pr-health-seen.json` / `.unreviewed-prs-seen.json`. A persistent condition (failing check awaiting a human, unreviewed draft PR) wakes once, not every `PR_INTERVAL`.
+- **State file is the memory**: `.orchestrator-state.json` + `.orchestrator-events.log` give the stateless cycle everything it needs. The script stamps `last_wakeup_invoked` on every cycle start and `last_successful_cycle` when `devin -p` exits 0 — **if the poller is alive but `last_successful_cycle` stops advancing, cycles are failing** (dead auth, crash, permission stall). That gap is the detection-vs-action failure signal; alert on it.
+- **Prerequisite — pre-approved permissions**: `devin -p` cannot answer permission prompts; unapproved tools auto-deny. Before enabling wake-up, configure `permissions.allow`/`deny`/`ask` in `.devin/config.json` (or `.devin/config.local.json`) and install custom subagent profiles (below) so workers run on pinned cheap models with scoped tools.
+- **Custom subagent profiles**: copy `resources/agent-profiles/worker.md` and `reviewer.md` into `.devin/agents/` (project) or `~/.config/devin/agents/` (global) in the target repo. They pin `model:` (cheap tier — `subagent_general` otherwise inherits the parent's premium model) and scope `allowed-tools`. The built-in `subagent_explore` has no `exec`, so it cannot run `gh pr view/diff/comment`; the `reviewer` profile exists for exactly that.
 
 ---
 
@@ -424,7 +465,8 @@ Maintain a single persistent state file (e.g., `.orchestrator-state.json`) so a 
 - **`worktree_inventory`**: All known worktrees — path, branch, linked issue, purpose (`subagent`/`pr-maintenance`/`post-merge-cleanup`), last-seen timestamp
 - **`disk_headroom`**: Latest disk check — available GB, warn-below threshold, timestamp
 - **`human_blocked`**: Items blocked on human action — type, PR/issue number, reason, detail, since-timestamp, escalation channel
-- **`last_poll` / `last_pr_health_poll`**: Timestamps of the last issue and PR-health polls
+- **`last_poll` / `last_pr_health_poll` / `last_unreviewed_prs_poll`**: Timestamps of the last issue, PR-health, and unreviewed-PR polls
+- **`last_wakeup_invoked` / `last_successful_cycle`**: Written by `long-running-orchestrator.sh` wake-up mode — stamped when a `devin -p` cycle is invoked and when it exits 0. If `last_wakeup_invoked` advances but `last_successful_cycle` does not, cycles are failing silently; treat as an `error`-level event
 
 ### Update-on-Every-Event Semantics
 
@@ -447,6 +489,7 @@ Maintain a single persistent state file (e.g., `.orchestrator-state.json`) so a 
 - Poll GitHub issues every 60 seconds using `resources/poll-issues.sh`
 - Poll open PRs for merge conflicts and CI/deployment failures every 5 minutes using `resources/check-pr-health.sh` (less frequent than issue polling)
 - Poll for unreviewed open PRs every 5 minutes using `resources/check-unreviewed-prs.sh` and spawn review subagents per `resources/pr-review-prompt-template.md`
+- **Event-driven wake-up**: with `ORCHESTRATOR_WAKEUP=1`, `resources/long-running-orchestrator.sh` invokes a flock-serialized `devin -p` cycle (prompt from `resources/cycle-prompt.txt`) whenever any of the above detects a delta — the poller itself stays free bash; see "Event-Driven Wake-Up Pattern" above
 - Check subagent status every 60 seconds using `resources/check-subagent-status.sh`
 - Use `resources/cleanup-worktrees.sh` to clean up old worktrees periodically
 
