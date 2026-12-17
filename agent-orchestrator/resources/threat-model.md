@@ -98,16 +98,30 @@ or `--env-scrub off` are the documented escape hatches.
 
 - **Env scrubbing** (`env -i` allowlist) — implemented, on by default.
 - **Optional OS sandbox** — `--sandbox bwrap` (bubblewrap: private user/pid
-  ns, shared net, ro system dirs, rw worktree+HOME, tmpfs `/tmp`) or
-  `firejail`; `--sandbox auto` picks what's installed; default `none`.
+  ns, shared net, ro system dirs + `/nix`/`/snap` when present, rw
+  worktree+HOME+user runtime dir, rw SSH agent socket, ro binds for every
+  absolute PATH dir and the backend binary's real dir, tmpfs `/tmp`) or
+  `firejail`; `--sandbox auto` picks bwrap only when the backend binary
+  resolves, then firejail, else `none`. Bind coverage is best-effort —
+  dynamic libs/binaries outside the bound set can still fail inside.
 - **Output-path validation** — `--output` must resolve inside the worktree;
   symlink outputs rejected.
 - **`timeout -k`** — SIGKILL after `--kill-after` (default 30s) if TERM fails.
 - **State-file locking** — `backend_health` read-modify-write under
-  `flock(<state>.lock)`; cooldown gate reads under the same lock and fails
-  closed on lock timeout.
+  `flock(<state>.lock)`; cooldown gate and dispatch guardrails read under
+  the same lock and fail closed on lock timeout. At completion a lock
+  timeout skips the health merge entirely (fail closed — no unlocked
+  read-modify-write); the summary reports `health_updated:false`.
 - **Dispatch guardrails** — optional `.dispatch_policy.<backend>` =
   `{"daily_budget":N,"max_concurrent":M}` enforced by the wrapper (exit 3).
+  The policy read, both checks, an in-flight `.in_flight_dispatches`
+  record (`id: "run-external-*"`, pid-checked so killed dispatches
+  self-heal, removed on completion — kept separate from `active_subagents`
+  so orchestrator tooling that assumes `issue_number` is unaffected), and
+  the dispatch audit event all run inside the same flock, so concurrent
+  invocations cannot race past the caps; `max_concurrent` therefore counts
+  this wrapper's own in-flight dispatches as well as orchestrator-registered
+  `active_subagents` entries.
 - **Audit trail** — every dispatch/completion appends JSON-lines events
   (backend, prompt SHA-256, worktree, output path, sandbox, env_scrub,
   exit code, failure class, suspicious_output) via `log-event.sh`.
@@ -145,7 +159,13 @@ or `--env-scrub off` are the documented escape hatches.
    remaining quota.
 6. **bwrap profile keeps network + HOME rw**: it stops writes outside
    HOME/worktree and gives a private pid/user ns, but does not hide
-   credentials or restrict egress.
+   credentials or restrict egress. Bind coverage is best-effort: paths
+   outside the bound set (unusual toolchain prefixes, dynamic libs in
+   non-standard locations) are unreachable inside the namespace, so
+   `--sandbox auto` can still select bwrap for a backend whose deps don't
+   fit the profile — the run then fails rather than silently running
+   unconfined only when `bwrap` itself errors; a backend that runs but
+   misbehaves due to missing paths is possible.
 
 ## Hardening roadmap (if the human later tightens)
 

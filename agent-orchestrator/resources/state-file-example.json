@@ -20,6 +20,8 @@
       "blocked_on": "dec-2026-11-09-001"
     }
   ],
+  "in_flight_dispatches": [],
+  "in_flight_dispatches_note": "Written only by run-external-subagent.sh: one {id:'run-external-<backend>-<epoch>-<pid>', backend, status:'running', dispatched_at, pid} record per live wrapper dispatch, removed on completion. max_concurrent counts these (pid-checked; dead-pid records are ignored) plus active_subagents entries. Orchestrator tooling should ignore this key — do not add issue_number semantics here.",
   "backend_health": {
     "devin": {
       "status": "healthy",
@@ -93,7 +95,7 @@
     "kiro": {"daily_budget": 30, "max_concurrent": 2},
     "copilot": {"daily_budget": 20, "max_concurrent": 2},
     "cursor": {"daily_budget": 10, "max_concurrent": 1},
-    "note": "Optional per-backend dispatch guardrails enforced by run-external-subagent.sh (exit 3 = do not dispatch). daily_budget counts today's 'external-subagent-dispatch' audit events in .orchestrator-events.log; max_concurrent counts active_subagents entries with status 'running'. Absent fields = unlimited (permissive default). Recommended values are examples — tune to actual quotas; see resources/threat-model.md."
+    "note": "Optional per-backend dispatch guardrails enforced by run-external-subagent.sh (exit 3 = do not dispatch). Checks, the in-flight reservation, and the dispatch audit event run under the state flock so concurrent invocations cannot race past the caps. daily_budget counts today's 'external-subagent-dispatch' audit events in .orchestrator-events.log; max_concurrent counts active_subagents entries with status 'running' plus the wrapper's own .in_flight_dispatches records (id 'run-external-*', pid-checked, removed on completion; kept separate from active_subagents so orchestrator tooling is unaffected). Absent fields = unlimited (permissive default). Recommended values are examples — tune to actual quotas; see resources/threat-model.md."
   },
   "pr_maintenance_agent": {
     "items": [

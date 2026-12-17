@@ -24,7 +24,12 @@
 #     (colon-separated names) or --env-scrub off to disable entirely.
 #   * OS sandbox: --sandbox bwrap wraps the run in a bubblewrap namespace
 #     (unshared user/pid ns, shared net, system dirs read-only, worktree+HOME
-#     read-write, tmpfs /tmp). "auto" picks bwrap, then firejail, else none.
+#     read-write, tmpfs /tmp). The profile additionally binds the SSH agent
+#     socket, the user runtime dir, every absolute PATH dir, /nix and /snap
+#     when present, and the backend binary's real dir — best-effort coverage;
+#     binaries/libs outside those paths can still fail inside (see
+#     threat-model.md). "auto" picks bwrap only when the backend binary
+#     resolves, then firejail, else none.
 #     This is best-effort filesystem isolation — see threat-model.md for the
 #     residual credential-exposure trade-off.
 #   * Output path: --output must resolve inside --worktree; symlinks are
@@ -32,12 +37,20 @@
 #   * timeout -k: SIGKILL follows SIGTERM after --kill-after seconds.
 #   * State integrity: backend_health read-modify-write runs under flock on
 #     <state-file>.lock so concurrent dispatches cannot lose each other's
-#     cooldown/failure updates.
+#     cooldown/failure updates. If the lock cannot be acquired at completion
+#     the health merge is SKIPPED (fail closed — the dispatch already ran and
+#     its audit events are recorded); the JSON summary reports
+#     health_updated:false in that case.
 #   * Dispatch guardrails: optional .dispatch_policy.<backend> in the state
-#     file — {"daily_budget": N, "max_concurrent": M}. daily_budget counts
-#     today's "external-subagent-dispatch" audit events; max_concurrent counts
-#     state-file active_subagents entries with status "running". Unset =
-#     unlimited (permissive default preserved).
+#     file — {"daily_budget": N, "max_concurrent": M}. The policy read, both
+#     checks, the in-flight reservation, and the dispatch audit event all
+#     run under the same state flock, so concurrent invocations cannot race
+#     past the caps. daily_budget counts today's "external-subagent-dispatch"
+#     audit events; max_concurrent counts state-file active_subagents entries
+#     with status "running" PLUS this script's own in-flight records in
+#     .in_flight_dispatches (kept separate from active_subagents; pid-checked
+#     so killed dispatches self-heal), removed on completion. Unset =
+#     unlimited (permissive default).
 #   * Audit trail: every real dispatch and completion appends a JSON-lines
 #     event via log-event.sh (backend, prompt sha256, worktree, output,
 #     sandbox mode, exit class) to $ORCHESTRATOR_EVENTS_LOG or
@@ -54,7 +67,9 @@
 #      (the CLI's original exit code is in the JSON "exit_code" field)
 #   2  backend CLI not installed
 #   3  backend in cooldown/unavailable/budget-limited per state file,
-#      or state lock could not be acquired (not dispatched)
+#      or state lock could not be acquired for the gate/reservation
+#      (not dispatched); a lock timeout at COMPLETION does not change the
+#      exit code — only the health merge is skipped (health_updated:false)
 #   4  bad arguments / missing prompt file or worktree / output path invalid
 #   124 subagent timed out (also reported in JSON summary)
 #
@@ -133,6 +148,7 @@ NOW_ISO() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 EPOCH=$(date -u +%s)
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 STATE_LOCK="${STATE_FILE}.lock"
+INFLIGHT_ID=""
 # Audit log lives next to the state file (or $ORCHESTRATOR_EVENTS_LOG override)
 # so it lands in the same trust domain as the orchestrator's other state.
 LOG_FILE="${ORCHESTRATOR_EVENTS_LOG:-$(dirname "$STATE_FILE")/.orchestrator-events.log}"
@@ -207,11 +223,27 @@ else
     ENV_ARGS=()
 fi
 
+# --- Resolve binary (before sandbox selection: --sandbox auto probes it) ---
+resolve_bin() {
+    case "$1" in
+        cursor)  if command -v agent &>/dev/null; then echo agent; elif command -v cursor-agent &>/dev/null; then echo cursor-agent; fi ;;
+        # Only kiro-cli: bare `kiro` is the Kiro IDE launcher, not the agent CLI.
+        kiro)    if command -v kiro-cli &>/dev/null; then echo kiro-cli; fi ;;
+        agy)     if command -v agy &>/dev/null; then echo agy; fi ;;
+        copilot) if command -v copilot &>/dev/null; then echo copilot; fi ;;
+    esac
+}
+BIN=$(resolve_bin "$BACKEND")
+
 # --- Resolve effective sandbox ---
 SANDBOX_EFFECTIVE="$SANDBOX"
 SANDBOX_NOTE=""
 if [ "$SANDBOX" = "auto" ]; then
-    if command -v bwrap &>/dev/null; then SANDBOX_EFFECTIVE="bwrap"
+    # Prefer bwrap only when the backend binary actually resolves: the
+    # profile binds the binary's real dir + PATH dirs + /nix//snap when
+    # present, but dynamic deps outside those paths can still fail inside —
+    # residual limit documented in threat-model.md.
+    if command -v bwrap &>/dev/null && [ -n "$BIN" ]; then SANDBOX_EFFECTIVE="bwrap"
     elif command -v firejail &>/dev/null; then SANDBOX_EFFECTIVE="firejail"
     else SANDBOX_EFFECTIVE="none"; SANDBOX_NOTE="no bwrap/firejail found; ran unsandboxed"; fi
 elif [ "$SANDBOX" = "bwrap" ] && ! command -v bwrap &>/dev/null; then
@@ -225,18 +257,6 @@ audit_event() {  # $1 = event name, $2 = details JSON
     ORCHESTRATOR_EVENTS_LOG="$LOG_FILE" \
         "$SCRIPT_DIR/log-event.sh" action "$1" "$2" >/dev/null 2>&1 || true
 }
-
-# --- Resolve binary ---
-resolve_bin() {
-    case "$1" in
-        cursor)  if command -v agent &>/dev/null; then echo agent; elif command -v cursor-agent &>/dev/null; then echo cursor-agent; fi ;;
-        # Only kiro-cli: bare `kiro` is the Kiro IDE launcher, not the agent CLI.
-        kiro)    if command -v kiro-cli &>/dev/null; then echo kiro-cli; fi ;;
-        agy)     if command -v agy &>/dev/null; then echo agy; fi ;;
-        copilot) if command -v copilot &>/dev/null; then echo copilot; fi ;;
-    esac
-}
-BIN=$(resolve_bin "$BACKEND")
 
 # --- Cooldown gate: never dispatch to a backend in cooldown/unavailable ---
 # The read runs under the same flock used for state updates so the gate
@@ -274,41 +294,6 @@ if [ -z "$BIN" ]; then
     jq -nc --arg b "$BACKEND" \
         '{backend:$b, dispatched:false, reason:"not_installed", exit_code:null}'
     exit 2
-fi
-
-# --- Dispatch guardrails: per-backend daily budget + concurrency cap ---
-# Optional .dispatch_policy.<backend> = {"daily_budget":N,"max_concurrent":M}
-# in the state file. Unset fields mean unlimited (permissive default).
-if [ -f "$STATE_FILE" ]; then
-    POLICY=$(jq -c ".dispatch_policy.$BACKEND // {}" "$STATE_FILE" 2>/dev/null || echo '{}')
-    DAILY_BUDGET=$(echo "$POLICY" | jq -r '.daily_budget // empty')
-    MAX_CONCURRENT=$(echo "$POLICY" | jq -r '.max_concurrent // empty')
-
-    if [ -n "$DAILY_BUDGET" ] && [ -f "$LOG_FILE" ]; then
-        TODAY_UTC=$(date -u +%F)
-        DISPATCHES_TODAY=$(jq -r --arg b "$BACKEND" --arg d "$TODAY_UTC" \
-            'select(.type=="action" and .details.event=="external-subagent-dispatch"
-                    and .details.backend==$b and (.timestamp[0:10]==$d)) | 1' \
-            "$LOG_FILE" 2>/dev/null | wc -l | tr -d ' ')
-        if [ "${DISPATCHES_TODAY:-0}" -ge "$DAILY_BUDGET" ]; then
-            jq -nc --arg b "$BACKEND" --argjson used "${DISPATCHES_TODAY:-0}" --argjson budget "$DAILY_BUDGET" \
-                '{backend:$b, dispatched:false, reason:"daily_budget_exceeded",
-                  dispatches_today:$used, daily_budget:$budget, exit_code:null}'
-            exit 3
-        fi
-    fi
-
-    if [ -n "$MAX_CONCURRENT" ]; then
-        RUNNING_COUNT=$(jq -r --arg b "$BACKEND" \
-            '[(.active_subagents // [])[]? | select(.backend==$b and .status=="running")] | length' \
-            "$STATE_FILE" 2>/dev/null || echo 0)
-        if [ "${RUNNING_COUNT:-0}" -ge "$MAX_CONCURRENT" ]; then
-            jq -nc --arg b "$BACKEND" --argjson running "${RUNNING_COUNT:-0}" --argjson max "$MAX_CONCURRENT" \
-                '{backend:$b, dispatched:false, reason:"concurrency_limit",
-                  running:$running, max_concurrent:$max, exit_code:null}'
-            exit 3
-        fi
-    fi
 fi
 
 # --- Build the headless command (arrays keep prompt quoting safe) ---
@@ -398,13 +383,95 @@ if [ "$DRY_RUN" = "1" ]; then
     exit 0
 fi
 
-# --- Audit: dispatch event before launch ---
-audit_event "external-subagent-dispatch: $BACKEND" \
-    "$(jq -nc --arg b "$BACKEND" --arg sha "$PROMPT_SHA" --arg wt "$WORKTREE" \
-        --arg pf "$PROMPT_FILE" --arg out "$OUTPUT" --arg sb "$SANDBOX_EFFECTIVE" \
-        --argjson scrub "$([ "$ENV_SCRUB" = "on" ] && echo true || echo false)" \
-        '{event:"external-subagent-dispatch", backend:$b, prompt_sha256:$sha,
-          prompt_file:$pf, worktree:$wt, output_file:$out, sandbox:$sb, env_scrub:$scrub}')"
+# --- Dispatch guardrails + in-flight reservation + audit (serialized) ---
+# Optional .dispatch_policy.<backend> = {"daily_budget":N,"max_concurrent":M}
+# in the state file. Unset fields mean unlimited (permissive default).
+# The policy read, both cap checks, the in-flight reservation, and the
+# dispatch audit event all run under the same flock as the state
+# read-modify-writes, so concurrent invocations cannot race past the caps:
+#   * daily_budget counts today's "external-subagent-dispatch" audit events,
+#     which are appended below while the lock is still held;
+#   * max_concurrent counts state-file active_subagents entries with
+#     status "running" PLUS this script's own in-flight records in
+#     .in_flight_dispatches (kept separate from active_subagents so
+#     orchestrator tooling that assumes issue_number doesn't see them;
+#     removed on completion). Records whose pid is dead are ignored so a
+#     killed dispatch cannot wedge the cap.
+DISPATCH_DETAILS=$(jq -nc --arg b "$BACKEND" --arg sha "$PROMPT_SHA" --arg wt "$WORKTREE" \
+    --arg pf "$PROMPT_FILE" --arg out "$OUTPUT" --arg sb "$SANDBOX_EFFECTIVE" \
+    --argjson scrub "$([ "$ENV_SCRUB" = "on" ] && echo true || echo false)" \
+    '{event:"external-subagent-dispatch", backend:$b, prompt_sha256:$sha,
+      prompt_file:$pf, worktree:$wt, output_file:$out, sandbox:$sb, env_scrub:$scrub}')
+if [ -f "$STATE_FILE" ]; then
+    exec 9>"$STATE_LOCK"
+    if ! flock -w 10 9; then
+        jq -nc --arg b "$BACKEND" \
+            '{backend:$b, dispatched:false, reason:"state_lock_timeout", cooldown_until:null, status:"unknown", exit_code:null}'
+        exit 3
+    fi
+    POLICY=$(jq -c ".dispatch_policy.$BACKEND // {}" "$STATE_FILE" 2>/dev/null || echo '{}')
+    DAILY_BUDGET=$(echo "$POLICY" | jq -r '.daily_budget // empty')
+    MAX_CONCURRENT=$(echo "$POLICY" | jq -r '.max_concurrent // empty')
+
+    if [ -n "$DAILY_BUDGET" ] && [ -f "$LOG_FILE" ]; then
+        TODAY_UTC=$(date -u +%F)
+        DISPATCHES_TODAY=$(jq -r --arg b "$BACKEND" --arg d "$TODAY_UTC" \
+            'select(.type=="action" and .details.event=="external-subagent-dispatch"
+                    and .details.backend==$b and (.timestamp[0:10]==$d)) | 1' \
+            "$LOG_FILE" 2>/dev/null | wc -l | tr -d ' ')
+        if [ "${DISPATCHES_TODAY:-0}" -ge "$DAILY_BUDGET" ]; then
+            jq -nc --arg b "$BACKEND" --argjson used "${DISPATCHES_TODAY:-0}" --argjson budget "$DAILY_BUDGET" \
+                '{backend:$b, dispatched:false, reason:"daily_budget_exceeded",
+                  dispatches_today:$used, daily_budget:$budget, exit_code:null}'
+            exit 3
+        fi
+    fi
+
+    if [ -n "$MAX_CONCURRENT" ]; then
+        RUNNING_COUNT=0
+        while IFS=$'\t' read -r _kind _apid; do
+            [ -z "${_kind:-}" ] && continue
+            case "$_kind" in
+                own)
+                    # Our own marker: counts only while the dispatching
+                    # process is still alive (stale markers self-heal).
+                    if [ -n "${_apid:-}" ] && kill -0 "$_apid" 2>/dev/null; then
+                        RUNNING_COUNT=$((RUNNING_COUNT + 1))
+                    fi ;;
+                *) RUNNING_COUNT=$((RUNNING_COUNT + 1)) ;;
+            esac
+        done < <(jq -r --arg b "$BACKEND" \
+            '([(.active_subagents // [])[]? | select(.backend==$b and .status=="running")
+               | ["other", ""]]
+             + [(.in_flight_dispatches // [])[]? | select(.backend==$b and .status=="running")
+               | if ((.id // "") | tostring | startswith("run-external-"))
+                 then ["own", (.pid // "")] else ["other", ""] end])[] | @tsv' \
+            "$STATE_FILE" 2>/dev/null)
+        if [ "${RUNNING_COUNT:-0}" -ge "$MAX_CONCURRENT" ]; then
+            jq -nc --arg b "$BACKEND" --argjson running "${RUNNING_COUNT:-0}" --argjson max "$MAX_CONCURRENT" \
+                '{backend:$b, dispatched:false, reason:"concurrency_limit",
+                  running:$running, max_concurrent:$max, exit_code:null}'
+            exit 3
+        fi
+    fi
+
+    # Reserve the in-flight slot before releasing the lock so the next
+    # concurrent invocation counts this dispatch toward max_concurrent.
+    INFLIGHT_ID="run-external-${BACKEND}-${EPOCH}-$$"
+    TMP_STATE="${STATE_FILE}.tmp.$$"
+    if jq --arg id "$INFLIGHT_ID" --arg b "$BACKEND" --arg now "$(NOW_ISO)" --argjson pid "$$" \
+        '.in_flight_dispatches = ((.in_flight_dispatches // []) + [{id:$id, backend:$b,
+            status:"running", dispatched_at:$now, pid:$pid}])' \
+        "$STATE_FILE" > "$TMP_STATE" 2>/dev/null && [ -s "$TMP_STATE" ]; then
+        mv "$TMP_STATE" "$STATE_FILE"
+    else
+        rm -f "$TMP_STATE"
+    fi
+    audit_event "external-subagent-dispatch: $BACKEND" "$DISPATCH_DETAILS"
+    exec 9>&-
+else
+    audit_event "external-subagent-dispatch: $BACKEND" "$DISPATCH_DETAILS"
+fi
 
 # --- Run under timeout inside the worktree ---
 # env -i + allowlist (when scrubbing) applies inside any sandbox wrapper too.
@@ -428,10 +495,54 @@ case "$SANDBOX_EFFECTIVE" in
         # boundary; see threat-model.md.
         BWRAP_ARGS=(bwrap --unshare-all --share-net --die-with-parent \
             --proc /proc --dev /dev --tmpfs /tmp)
-        for _d in /usr /bin /sbin /lib /lib64 /lib32 /etc /opt /run; do
+        for _d in /usr /bin /sbin /lib /lib64 /lib32 /etc /opt /run /nix /snap; do
             [ -d "$_d" ] && BWRAP_ARGS+=(--ro-bind "$_d" "$_d")
         done
         [ -n "$HOME" ] && [ "$HOME" != "/" ] && [ -d "$HOME" ] && BWRAP_ARGS+=(--bind "$HOME" "$HOME")
+        # User runtime dir rw so unix sockets there (dbus, rootless docker,
+        # etc.) stay connectable; /run itself remains read-only above.
+        _RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u 2>/dev/null)}"
+        if [ -n "$_RUNTIME_DIR" ] && [ "${_RUNTIME_DIR#/}" != "$_RUNTIME_DIR" ] \
+            && [ "$_RUNTIME_DIR" != "/run" ] && [ -d "$_RUNTIME_DIR" ]; then
+            BWRAP_ARGS+=(--bind "$_RUNTIME_DIR" "$_RUNTIME_DIR")
+        fi
+        # SSH agent socket: bind the socket file rw so git-over-SSH /
+        # credential helpers still reach the agent even though /tmp is a
+        # fresh tmpfs and /run is read-only.
+        if [ -n "${SSH_AUTH_SOCK:-}" ] && [ "${SSH_AUTH_SOCK#/}" != "$SSH_AUTH_SOCK" ] \
+            && [ -S "$SSH_AUTH_SOCK" ]; then
+            BWRAP_ARGS+=(--dir "$(dirname "$SSH_AUTH_SOCK")" \
+                --bind "$SSH_AUTH_SOCK" "$SSH_AUTH_SOCK")
+        fi
+        # Extra read-only binds for paths outside the fixed list: every
+        # absolute PATH dir (custom toolchains), the backend binary's real
+        # dir (covers versioned store paths), deduped against dirs already
+        # bound above. Residual: dynamic libs outside these still break —
+        # see threat-model.md.
+        _BWRAP_BINDS=()
+        _bwrap_add() {  # $1 = dir; appends to _BWRAP_BINDS unless covered/dup
+            local _d=$1 _b
+            [ -d "$_d" ] || return 0
+            case "$_d" in /*) ;; *) return 0 ;; esac
+            for _b in /usr /bin /sbin /lib /lib64 /lib32 /etc /opt /run /nix /snap \
+                     "$HOME" "$WORKTREE_REAL" "$_RUNTIME_DIR"; do
+                [ -n "$_b" ] || continue
+                if [ "$_d" = "$_b" ] || [ "${_d#"$_b"/}" != "$_d" ]; then return 0; fi
+            done
+            case " ${_BWRAP_BINDS[*]-} " in *" $_d "*) return 0 ;; esac
+            _BWRAP_BINDS+=("$_d")
+        }
+        _old_ifs=$IFS; IFS=':'; set -f
+        for _p in $PATH; do _bwrap_add "$_p"; done
+        set +f; IFS=$_old_ifs
+        _BIN_PATH=$(command -v "$BIN" 2>/dev/null || true)
+        _BIN_REAL=$(readlink -f "$_BIN_PATH" 2>/dev/null || printf '%s' "$_BIN_PATH")
+        [ -n "$_BIN_REAL" ] && _bwrap_add "$(dirname "$_BIN_REAL")"
+        if [ "${#_BWRAP_BINDS[@]}" -gt 0 ]; then
+            for _d in "${_BWRAP_BINDS[@]}"; do
+                BWRAP_ARGS+=(--ro-bind "$_d" "$_d")
+            done
+        fi
         BWRAP_ARGS+=(--bind "$WORKTREE_REAL" "$WORKTREE_REAL" --chdir "$WORKTREE_REAL")
         ;;
     firejail)
@@ -499,63 +610,75 @@ fi
 # The whole read-modify-write runs under flock on <state-file>.lock so two
 # concurrent dispatches cannot lose each other's cooldown/failure updates.
 HEALTH_JSON="{}"
+HEALTH_UPDATED=false
 if [ -f "$STATE_FILE" ]; then
     exec 9>"$STATE_LOCK"
     if ! flock -w 30 9; then
-        echo "Warning: could not acquire state lock $STATE_LOCK within 30s; health update may race" >&2
-    fi
-    PREV=$(jq -c ".backend_health.$BACKEND // {}" "$STATE_FILE" 2>/dev/null || echo '{}')
-    NOW=$(NOW_ISO)
-
-    if [ "$FAILURE_CLASS" = "none" ]; then
-        HEALTH_JSON=$(jq -nc --argjson prev "$PREV" --arg now "$NOW" --argjson susp "$SUSPICIOUS_OUTPUT" \
-            '$prev + {status:"healthy", consecutive_failures:0, last_success_at:$now,
-                     last_failure_at:($prev.last_failure_at // null),
-                     last_error:null, cooldown_until:null, probed_at:$now,
-                     suspicious_output:$susp}')
+        # Fail closed: without the lock a read-modify-write could lose a
+        # concurrent dispatch's cooldown/failure update — the exact race
+        # this locking exists to prevent. The dispatch already ran and its
+        # audit events are recorded, so only the health merge (and the
+        # in-flight record cleanup, which the pid-liveness check in the
+        # concurrency gate covers anyway) is skipped.
+        echo "Warning: could not acquire state lock $STATE_LOCK within 30s; skipping backend_health update (health_updated:false)" >&2
+        exec 9>&-
     else
-        NEW_FAILS=$(( $(echo "$PREV" | jq -r '.consecutive_failures // 0') + 1 ))
-        REASON="$FAILURE_CLASS"
-        COOLDOWN=""
-        NEW_STATUS="degraded"
+        PREV=$(jq -c ".backend_health.$BACKEND // {}" "$STATE_FILE" 2>/dev/null || echo '{}')
+        NOW=$(NOW_ISO)
 
-        if [ "$FAILURE_CLASS" = "auth" ]; then
-            # auth requires human action: long cooldown (24h) so it is not
-            # retried until someone fixes credentials and resets the entry.
-            COOLDOWN=$(date -u -d "+24 hours" +%Y-%m-%dT%H:%M:%SZ)
-            NEW_STATUS="unavailable"
+        if [ "$FAILURE_CLASS" = "none" ]; then
+            HEALTH_JSON=$(jq -nc --argjson prev "$PREV" --arg now "$NOW" --argjson susp "$SUSPICIOUS_OUTPUT" \
+                '$prev + {status:"healthy", consecutive_failures:0, last_success_at:$now,
+                         last_failure_at:($prev.last_failure_at // null),
+                         last_error:null, cooldown_until:null, probed_at:$now,
+                         suspicious_output:$susp}')
         else
-            # exponential backoff: 15m,30m,1h,2h,4h,6h cap for quota;
-            # 15m,30m,1h cap for transient/timeout
-            local_n=$NEW_FAILS
-            [ "$local_n" -gt 6 ] && local_n=6
-            mins=$(( 15 * (1 << (local_n - 1)) ))
-            if [ "$FAILURE_CLASS" != "quota_exceeded" ] && [ "$mins" -gt 60 ]; then mins=60; fi
-            [ "$mins" -gt 360 ] && mins=360
-            COOLDOWN=$(date -u -d "+${mins} minutes" +%Y-%m-%dT%H:%M:%SZ)
-            if [ "$NEW_FAILS" -ge 3 ]; then NEW_STATUS="unavailable"; fi
+            NEW_FAILS=$(( $(echo "$PREV" | jq -r '.consecutive_failures // 0') + 1 ))
+            REASON="$FAILURE_CLASS"
+            COOLDOWN=""
+            NEW_STATUS="degraded"
+
+            if [ "$FAILURE_CLASS" = "auth" ]; then
+                # auth requires human action: long cooldown (24h) so it is not
+                # retried until someone fixes credentials and resets the entry.
+                COOLDOWN=$(date -u -d "+24 hours" +%Y-%m-%dT%H:%M:%SZ)
+                NEW_STATUS="unavailable"
+            else
+                # exponential backoff: 15m,30m,1h,2h,4h,6h cap for quota;
+                # 15m,30m,1h cap for transient/timeout
+                local_n=$NEW_FAILS
+                [ "$local_n" -gt 6 ] && local_n=6
+                mins=$(( 15 * (1 << (local_n - 1)) ))
+                if [ "$FAILURE_CLASS" != "quota_exceeded" ] && [ "$mins" -gt 60 ]; then mins=60; fi
+                [ "$mins" -gt 360 ] && mins=360
+                COOLDOWN=$(date -u -d "+${mins} minutes" +%Y-%m-%dT%H:%M:%SZ)
+                if [ "$NEW_FAILS" -ge 3 ]; then NEW_STATUS="unavailable"; fi
+            fi
+
+            ERR_SNIP=$(tail -c 300 "$STDERR_FILE" "$OUTPUT" 2>/dev/null | tr '\n' ' ' | head -c 200)
+            HEALTH_JSON=$(jq -nc --argjson prev "$PREV" --arg now "$NOW" \
+                --arg reason "$REASON" --arg cooldown "$COOLDOWN" --arg status "$NEW_STATUS" \
+                --argjson fails "$NEW_FAILS" --arg err "$ERR_SNIP" --argjson susp "$SUSPICIOUS_OUTPUT" \
+                '$prev + {status:$status, consecutive_failures:$fails,
+                         last_failure_at:$now, last_error:{class:$reason, snippet:$err},
+                         cooldown_until:(if $cooldown == "" then null else $cooldown end),
+                         probed_at:$now, suspicious_output:$susp}')
         fi
 
-        ERR_SNIP=$(tail -c 300 "$STDERR_FILE" "$OUTPUT" 2>/dev/null | tr '\n' ' ' | head -c 200)
-        HEALTH_JSON=$(jq -nc --argjson prev "$PREV" --arg now "$NOW" \
-            --arg reason "$REASON" --arg cooldown "$COOLDOWN" --arg status "$NEW_STATUS" \
-            --argjson fails "$NEW_FAILS" --arg err "$ERR_SNIP" --argjson susp "$SUSPICIOUS_OUTPUT" \
-            '$prev + {status:$status, consecutive_failures:$fails,
-                     last_failure_at:$now, last_error:{class:$reason, snippet:$err},
-                     cooldown_until:(if $cooldown == "" then null else $cooldown end),
-                     probed_at:$now, suspicious_output:$susp}')
+        # Merge health AND drop this dispatch's in-flight record in one
+        # atomic-ish write (temp + mv), still under the flock.
+        TMP_STATE="${STATE_FILE}.tmp.$$"
+        if jq --arg b "$BACKEND" --argjson h "$HEALTH_JSON" --arg id "${INFLIGHT_ID:-}" \
+            '.backend_health = ((.backend_health // {}) + {($b): $h})
+             | .in_flight_dispatches = [((.in_flight_dispatches // [])[]? | select($id == "" or .id != $id))]' \
+            "$STATE_FILE" > "$TMP_STATE" 2>/dev/null; then
+            mv "$TMP_STATE" "$STATE_FILE"
+            HEALTH_UPDATED=true
+        else
+            rm -f "$TMP_STATE"
+        fi
+        exec 9>&-   # release state lock
     fi
-
-    # Merge into state file atomically-ish (write temp + mv)
-    TMP_STATE="${STATE_FILE}.tmp.$$"
-    if jq --arg b "$BACKEND" --argjson h "$HEALTH_JSON" \
-        '.backend_health = ((.backend_health // {}) + {($b): $h})' \
-        "$STATE_FILE" > "$TMP_STATE" 2>/dev/null; then
-        mv "$TMP_STATE" "$STATE_FILE"
-    else
-        rm -f "$TMP_STATE"
-    fi
-    exec 9>&-   # release state lock
 fi
 
 # --- Emit summary ---
@@ -571,9 +694,11 @@ jq -nc \
     --argjson env_scrub "$([ "$ENV_SCRUB" = "on" ] && echo true || echo false)" \
     --arg prompt_sha256 "$PROMPT_SHA" \
     --argjson suspicious_output "$SUSPICIOUS_OUTPUT" \
+    --argjson health_updated "$HEALTH_UPDATED" \
     '{backend:$backend, exit_code:$exit_code, failure_class:$failure_class,
       output_file:$output_file, stderr_file:$stderr_file,
       duration_s:$duration_s, dispatched:true, health:$health,
+      health_updated:$health_updated,
       sandbox:$sandbox, env_scrub:$env_scrub, prompt_sha256:$prompt_sha256,
       suspicious_output:$suspicious_output}'
 
