@@ -197,7 +197,7 @@ Probe Tier-A subagent backends (devin, cursor, kiro, agy, copilot, jules) for bi
 - Individual backend probes degrade gracefully — missing binaries yield `installed: false`, never an error exit
 
 ### provider-mix.sh
-Compute and apply the Tier-A provider selection ratio. Splits provider selection into a heavy init-time step and a light spawn-time step: `plan` probes all backends once (via `backend-health.sh`) and stores selection weights in the state file's `provider_mix` section; `pick` reads only the state file and chooses a backend by deficit-round-robin over the stored weights, honoring `backend_health` cooldowns that appeared since planning.
+Compute and apply the Tier-A provider selection ratio. Splits provider selection into a heavy init-time step and a light spawn-time step: `plan` probes all backends once (via `backend-health.sh`) and stores selection weights in the state file's `provider_mix` section; `pick` reads only the state file and chooses a backend by deficit-round-robin over the stored weights, honoring `backend_health` cooldowns that appeared since planning. Covers all Tier-A backends including `devin` (dispatched via `run_subagent`, not the wrapper); `jules` stays out (issue-level cloud-async).
 
 **Usage:**
 ```bash
@@ -205,7 +205,7 @@ Compute and apply the Tier-A provider selection ratio. Splits provider selection
 ./provider-mix.sh pick [--state-file <path>]   # run per external dispatch
 ```
 
-**Weight model:** a backend is eligible when `installed`, `authed != "no"`, not `cooldown_active`, `status != "unavailable"`, and `cooldown_until` is absent or past. Weight = `quota_remaining_pct/100` when a quota probe reports one (clamped to [0.05, 1.0]); unknown-quota backends share equally (or take the mean of known weights). `pick` then selects by largest deficit (`weight * window − recent count`) over the last `PROVIDER_MIX_WINDOW` picks (default 10), breaking ties by `PROVIDER_PREFERENCE_ORDER` (default `agy,kiro,copilot,cursor`).
+**Weight model:** a backend is eligible when `installed`, `authed != "no"`, not `cooldown_active`, `status != "unavailable"`, and `cooldown_until` is absent or past — except `devin`, which skips the installed/authed gates (its availability is the orchestrator harness itself, dispatched via `run_subagent`). Weight = `quota_remaining_pct/100` when a quota probe reports one (clamped to [0.05, 1.0]); unknown-quota backends share equally (or take the mean of known weights). `pick` then selects by largest deficit (`weight * window − recent count`) over the last `PROVIDER_MIX_WINDOW` picks (default 10), breaking ties by `PROVIDER_PREFERENCE_ORDER` (default `agy,kiro,copilot,cursor`).
 
 **Output:** `plan` → `{mode:"plan", computed_at, weights, eligible}`; `pick` → `{backend, mode:"weighted"|"fallback"|"stale"|"none-eligible", ...}`. `backend:null` means fall back to the health-gate → preference-order policy. `provider_mix` older than `PROVIDER_MIX_MAX_AGE_H` hours (default 24, 0=never) is treated as stale.
 

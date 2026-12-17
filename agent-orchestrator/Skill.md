@@ -478,7 +478,7 @@ Provider selection runs in two phases so spawn-time cost stays near zero:
 4. **Preference order (fallback path)**: among healthy backends, follow the configured order (e.g., `subagent_backend_order` in repo/agent config). Suggested default: `devin` → `agy` → `kiro` → `copilot` → `cursor` (paid quota last). The human tunes this to their actual subscriptions.
 5. **Fallback chain**: on backend failure, `run-external-subagent.sh` classifies the error and applies a cooldown; the orchestrator retries the dispatch on the next pick (re-run `pick` — it re-checks cooldowns — or the next backend in preference order on the fallback path). Never retry a backend in cooldown — the fallback chain always terminates at "notify human via Slack", not "retry forever".
 
-`devin` (run_subagent profiles / `devin -p`) is the baseline platform and is not part of `provider_mix` — the ratio governs external Tier-A backends (`cursor`, `kiro`, `agy`, `copilot`) only. `jules` remains issue-level cloud-async dispatch, outside the ratio.
+`provider_mix` covers all Tier-A backends including `devin` — `pick` may return `devin`, in which case dispatch via `run_subagent` profiles / `devin -p` instead of `run-external-subagent.sh` (which only wraps `cursor`, `kiro`, `agy`, `copilot`). Because the `devin` CLI binary is not required for `run_subagent`-based dispatch, `plan` skips devin's installed/authed probe gates and honors only cooldown/unavailable state. `jules` remains issue-level cloud-async dispatch, outside the ratio.
 
 ### Backend health registry (circuit breaker)
 

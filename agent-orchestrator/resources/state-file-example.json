@@ -86,7 +86,7 @@
     "weights": {"agy": 0.4, "kiro": 0.3, "copilot": 0.2, "cursor": 0.1},
     "eligible": ["agy", "kiro", "copilot", "cursor"],
     "recent_picks": ["agy", "kiro", "copilot", "agy", "kiro"],
-    "note": "Written by provider-mix.sh plan (init-time probe); read by provider-mix.sh pick (spawn-time, state-only). weights sum to ~1 over eligible external Tier-A backends; deficit-round-robin over recent_picks honors the ratio. Missing/stale (>24h) -> pick returns backend:null and orchestrator falls back to health-gate + preference order."
+    "note": "Written by provider-mix.sh plan (init-time probe); read by provider-mix.sh pick (spawn-time, state-only). weights sum to ~1 over eligible Tier-A backends (devin included — dispatched via run_subagent, not the wrapper; jules excluded as issue-level cloud-async); deficit-round-robin over recent_picks honors the ratio. Missing/stale (>24h) -> pick returns backend:null and orchestrator falls back to health-gate + preference order."
   },
   "pr_maintenance_agent": {
     "items": [

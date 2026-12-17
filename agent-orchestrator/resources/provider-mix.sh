@@ -44,11 +44,13 @@ STATE_FILE=".orchestrator-state.json"
 
 WINDOW="${PROVIDER_MIX_WINDOW:-10}"
 MAX_AGE_H="${PROVIDER_MIX_MAX_AGE_H:-24}"
-PREFERENCE_ORDER="${PROVIDER_PREFERENCE_ORDER:-agy,kiro,copilot,cursor}"
-# External backends eligible for ratio dispatch (devin uses run_subagent;
-# jules is cloud-async issue-level dispatch — neither goes through the
-# run-external-subagent.sh wrapper).
-EXTERNAL_BACKENDS="cursor kiro agy copilot"
+PREFERENCE_ORDER="${PROVIDER_PREFERENCE_ORDER:-devin,agy,kiro,copilot,cursor}"
+# Tier-A backends eligible for ratio dispatch. devin is included: its
+# availability is the orchestrator harness itself (run_subagent profiles /
+# devin -p), not a probed CLI, so plan mode skips its installed/authed gates
+# and only honors cooldown/unavailable state. jules stays out — it is
+# cloud-async issue-level dispatch, not a worktree subagent backend.
+BACKENDS="devin cursor kiro agy copilot"
 
 case "$MODE" in
     plan|pick) ;;
@@ -88,15 +90,19 @@ if [ "$MODE" = "plan" ]; then
 
     ELIGIBLE=""
     declare -A QUOTA=()
-    for b in $EXTERNAL_BACKENDS; do
+    for b in $BACKENDS; do
         info=$(echo "$SNAP" | jq -c ".backends.$b // {}")
-        installed=$(echo "$info" | jq -r '.installed // false')
-        authed=$(echo "$info" | jq -r '.authed // "no"')
         cd_active=$(echo "$info" | jq -r '.cooldown_active // false')
-        [ "$installed" = "true" ] || continue
-        [ "$authed" = "no" ] && continue
         [ "$cd_active" = "true" ] && continue
         backend_blocked "$b" && continue
+        if [ "$b" != "devin" ]; then
+            # External backends need a probed CLI + auth signal. devin's
+            # availability is the harness itself — no installed/authed gate.
+            installed=$(echo "$info" | jq -r '.installed // false')
+            authed=$(echo "$info" | jq -r '.authed // "no"')
+            [ "$installed" = "true" ] || continue
+            [ "$authed" = "no" ] && continue
+        fi
         ELIGIBLE="$ELIGIBLE $b"
         qp=$(jq -r ".backend_health.$b.quota_remaining_pct // empty" "$STATE_FILE" 2>/dev/null || true)
         [ -n "$qp" ] && QUOTA[$b]="$qp"
