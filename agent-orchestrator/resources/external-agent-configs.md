@@ -32,6 +32,28 @@ Default preference order suggestion: `devin` (baseline, already integrated) →
 credits) → `cursor` (paid subscription quota — use deliberately). Adjust to the
 human's actual subscription mix.
 
+## Security: permissions, env scrubbing, sandboxing
+
+External backends run unattended with auto-approve flags (`--force`,
+`--trust-all-tools`), so vendor permission configs are the primary in-band
+control. See **`threat-model.md`** for the full asset/boundary analysis and
+**`backend-permissions/`** for the committed deny-list configs:
+
+- `.cursor/cli.json` is committed at the repo root and applies automatically
+  in worktrees; `kiro-permissions.yaml`, `agy-settings.json`, and
+  `copilot-permissions.md` are templates the human installs once.
+- `run-external-subagent.sh` scrubs the child environment to an allowlist
+  (`env -i`; override with `SUBAGENT_ENV_PASSTHROUGH` or `--env-scrub off`),
+  supports `--sandbox bwrap|firejail|auto` OS-level isolation, validates that
+  `--output` stays inside the worktree, serializes `backend_health` updates
+  with `flock`, enforces optional `.dispatch_policy.<backend>`
+  `{daily_budget, max_concurrent}` caps, and writes an audit event per
+  dispatch/completion. Use `--dry-run` to inspect the resolved command and
+  environment names without launching.
+- The subagent prompt template marks all issue/PR/repo content as untrusted
+  and documents the credential-exposure trade-off of the `~/.git-credentials`
+  recipe.
+
 ---
 
 ## Devin (baseline)
@@ -154,7 +176,7 @@ the state file:
 | Failure class | Trigger (stderr tail pattern match — stdout is excluded so task output can't false-positive) | Cooldown |
 |---|---|---|
 | `auth` | unauthorized / invalid key / login required / 401 / 403 | 24h, status `unavailable` — needs human credential fix |
-| `quota_exceeded` | rate limit / quota / 429 / insufficient credits / 402 | exponential backoff 15m→6h cap |
+| `quota_exceeded` | rate limit / quota / 429 / insufficient credits / 402 | immediate cooldown + exponential backoff 15m→6h cap; auto-recovers after `cooldown_until` |
 | `transient` | anything else non-zero, incl. timeouts | exponential backoff 15m→1h cap |
 | 3+ consecutive failures | any class | status `unavailable` + cooldown |
 

@@ -214,12 +214,15 @@ Compute and apply the Tier-A provider selection ratio. Splits provider selection
 ### run-external-subagent.sh
 Launch a Tier-A external subagent CLI (`cursor`, `kiro`, `agy`, `copilot`) headless inside a worktree. Enforces `backend_health` cooldowns before dispatch (exit 3 = do not dispatch), runs the CLI's unattended headless mode, captures output, classifies failures (`auth`/`quota_exceeded`/`transient`/timeout), applies exponential-backoff cooldowns, and records the outcome back into `backend_health` in the state file.
 
+Security hardening (see `threat-model.md`): the child runs with a scrubbed environment (`env -i` + allowlist; `--env-scrub off` or `SUBAGENT_ENV_PASSTHROUGH` to adjust), optional OS sandbox (`--sandbox bwrap|firejail|auto`, default `none`/`$SUBAGENT_SANDBOX`; the bwrap profile binds system dirs + worktree + HOME rw, tmpfs `/tmp`, plus the SSH agent socket, user runtime dir, PATH dirs, `/nix`/`/snap` when present, and the backend binary's real dir — best-effort, dynamic deps outside those can still fail), `--output` must resolve inside the worktree (symlinks rejected), `timeout -k` kills after `--kill-after` (default 30s), `backend_health` updates are serialized with `flock` and fail closed (a lock timeout at completion skips the health merge; the summary reports `health_updated:false`), optional `.dispatch_policy.<backend>` `{daily_budget, max_concurrent}` caps are enforced under the same flock — the check, an in-flight `.in_flight_dispatches` record (pid-checked, removed on completion), and the dispatch audit event are serialized so concurrent invocations cannot race past the caps — every dispatch/completion writes an audit event (backend, prompt SHA-256, worktree, exit class) via `log-event.sh`, and credential-shaped strings in captured output set `suspicious_output` in health + an error audit event. `--dry-run` prints the resolved plan (command argv, env var *names*, sandbox) without dispatching.
+
 **Usage:**
 ```bash
 ./run-external-subagent.sh --backend <cursor|kiro|agy|copilot> \
     --worktree <path> --prompt-file <file> \
-    [--model <model>] [--timeout <seconds>] [--output <file>] \
-    [--state-file <path>] [--extra-args "<args>"]
+    [--model <model>] [--timeout <seconds>] [--kill-after <seconds>] \
+    [--output <file>] [--state-file <path>] [--extra-args "<args>"] \
+    [--sandbox <none|auto|bwrap|firejail>] [--env-scrub <on|off>] [--dry-run]
 ```
 
 **Example:**
@@ -230,13 +233,14 @@ Launch a Tier-A external subagent CLI (`cursor`, `kiro`, `agy`, `copilot`) headl
 
 **Output:** JSON summary on stdout — `backend`, `exit_code`, `failure_class`, `output_file`, `stderr_file`, `duration_s`, `dispatched`, `health` (updated backend_health entry). Raw agent output goes to `--output` (default `<worktree>/.subagent-<backend>-<epoch>.out`), stderr to `<output>.stderr`.
 
-**Exit codes:** `0` completed, `1` CLI exited non-zero (non-timeout — the CLI's original code is in the JSON `exit_code` field), `2` backend not installed, `3` backend in cooldown/unavailable, `4` bad args, `124` timeout. Wrapper codes 2/3/4/124 never collide with the vendor CLI's exit code.
+**Exit codes:** `0` completed (or `--dry-run` plan emitted), `1` CLI exited non-zero (non-timeout — the CLI's original code is in the JSON `exit_code` field), `2` backend not installed, `3` backend in cooldown/unavailable/budget-limited or state lock timeout, `4` bad args / missing files / output path outside worktree, `124` timeout. Wrapper codes 2/3/4/124 never collide with the vendor CLI's exit code.
 
-**Failure handling:** a single `auth` failure → 24h cooldown + `unavailable` (needs human credential fix); `quota_exceeded`/`transient` → exponential backoff (15m→6h / 15m→1h caps); 3 consecutive failures → `unavailable`. Success resets to `healthy`. See "Multi-Backend Subagent Dispatch" in `../Skill.md`.
+**Failure handling:** a single `auth` failure → 24h cooldown + `unavailable` (needs human credential fix); `quota_exceeded` → immediate cooldown + exponential backoff (15m→6h cap, auto-recovers after `cooldown_until`); `transient`/timeout → exponential backoff (15m→1h cap); 3 consecutive failures → `unavailable`. Success resets to `healthy`. See "Multi-Backend Subagent Dispatch" in `../Skill.md`.
 
 **Requirements:**
-- `jq` and `timeout` (coreutils) installed
+- `jq`, `timeout` (coreutils), and `flock` (util-linux) installed
 - The backend CLI installed and authenticated — see `external-agent-configs.md`
+- Optional: `bwrap` (bubblewrap) or `firejail` for `--sandbox`; `sha256sum`/`shasum` for prompt hashing (skipped gracefully if absent)
 
 ### cycle-prompt.txt
 Prompt template for the stateless orchestrator cycle invoked by `long-running-orchestrator.sh` when `ORCHESTRATOR_WAKEUP=1`. The script substitutes `{{OWNER}}`, `{{REPO}}`, and `{{REPO_ROOT}}` into a temp file and passes it to `devin -p --prompt-file`. The cycle reads the state file and event log (its memory), reconciles against live GitHub, acts on all pending work per the skill, updates state/log on every action, and exits — or exits immediately if nothing needs doing.
@@ -338,6 +342,12 @@ Complete example of an orchestrator session showing:
 - Execution planning
 - Subagent spawning and monitoring
 
+### threat-model.md
+Security review record for external subagent dispatch (issue #29): assets at risk (git/vendor credentials, repo contents, orchestrator state, paid quota), trust boundaries (untrusted issue/PR/repo content vs. auto-approved agents), per-backend data flow and permission configs, mitigations enforced in the wrapper, residual accepted risks, and a hardening roadmap. Read this before changing dispatch flags or permission philosophy.
+
+### backend-permissions/
+Committed deny-list configurations for Tier-A external backends: `.cursor/cli.json` (repo root, auto-applies in worktrees), `kiro-permissions.yaml`, `agy-settings.json`, and `copilot-permissions.md` templates covering the universal blacklist, credential paths, and network-egress limits each vendor can express. Includes install locations and a verification checklist.
+
 ### external-agent-configs.md
 Setup and configuration notes for Tier-A external subagent backends (Cursor Agent CLI, Kiro CLI, Antigravity `agy`, GitHub Copilot CLI) plus the Jules cloud-async path: install commands, auth flows (incl. headless device-code/URL flows), headless invocation flags, unattended-permission guidance, quota signals and their limits, and a supply-chain note requiring pinned versions + human-approved upgrades for closed-source vendor binaries. Also documents the `backend_health` failure classes/cooldowns and how to add a new backend.
 
@@ -356,7 +366,8 @@ Example state file format for reconstructing full orchestration context on sessi
 - Disk headroom: available GB, warn-below threshold, last check
 - Human-blocked items: type, PR/issue number, reason, detail, since, escalation channel
 - `active_subagents` entries record the dispatch `backend` (devin/cursor/kiro/agy/copilot/jules)
-- `backend_health`: per-backend dispatch health for Tier-A backends — status, quota snapshot, consecutive failures, cooldown_until, last success/failure/error; maintained by `run-external-subagent.sh` and probed by `backend-health.sh`
+- `backend_health`: per-backend dispatch health for Tier-A backends — status, quota snapshot, consecutive failures, cooldown_until, last success/failure/error, suspicious_output flag; maintained by `run-external-subagent.sh` (flock-serialized) and probed by `backend-health.sh`
+- `dispatch_policy`: optional per-backend `{daily_budget, max_concurrent}` guardrails enforced by `run-external-subagent.sh` under the state flock (checks + in-flight reservation + audit event serialized; in-flight dispatches count toward `max_concurrent` via pid-checked `.in_flight_dispatches` records) — see `threat-model.md`
 - `pending_human_decisions`: open/resolved human-decision escalations (id, type, issue/PR, decision, options, recommendation, status, answer/applied_via)
 - Last poll, PR-health-poll, and unreviewed-PRs-poll timestamps
 - Wake-up timestamps: `last_wakeup_invoked` (each `devin -p` cycle start) and `last_successful_cycle` (cycle exit 0) — a growing gap means cycles are failing while the poller stays alive

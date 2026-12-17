@@ -1,0 +1,51 @@
+{
+  "_comment": "MERGE into ~/.gemini/antigravity-cli/settings.json — do not replace the whole file; agy uses sparse persistence and unknown keys may be dropped. Verify key names against `agy /permissions` or antigravity.google/docs/permissions for your installed version: sensitive operations are permission resources formatted action(target) evaluated deny > ask > allow.",
+  "toolPermission": "request-review",
+  "permissions": {
+    "deny": [
+      "read_file(**/.git-credentials)",
+      "read_file(**/.env*)",
+      "read_file(**/*.pem)",
+      "read_file(**/*.key)",
+      "read_file(**/id_rsa*)",
+      "read_file(**/.ssh)",
+      "read_file(**/.aws)",
+      "read_file(**/.azure)",
+      "read_file(**/.gcp)",
+      "read_file(**/.kube)",
+      "read_file(**/.netrc)",
+      "read_file(**/.npmrc)",
+      "read_file(**/.pypirc)",
+      "read_file(/etc/shadow)",
+      "read_file(/etc/sudoers)",
+      "write_file(**/.git-credentials)",
+      "write_file(**/.env*)",
+      "write_file(**/*.pem)",
+      "write_file(**/*.key)",
+      "write_file(**/.ssh)",
+      "write_file(/etc/**)",
+      "command(rm -rf)",
+      "command(rm -fr)",
+      "command(rm -r)",
+      "command(dd)",
+      "command(mkfs)",
+      "command(fdisk)",
+      "command(parted)",
+      "command(shutdown)",
+      "command(reboot)",
+      "command(halt)",
+      "command(poweroff)",
+      "command(git push --force)",
+      "command(git push -f)",
+      "command(git push --force-with-lease)",
+      "command(git rebase)",
+      "command(git reset --hard)",
+      "command(git clean)",
+      "command(git branch -d)",
+      "command(git branch -D)"
+    ],
+    "ask": [
+      "command(*)"
+    ]
+  }
+}
