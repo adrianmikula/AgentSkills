@@ -151,7 +151,7 @@ cloud-agent path in the skill (Phase 2 "cloud agent" option), dispatched at the
 `run-external-subagent.sh` records every run into `backend_health.<backend>` in
 the state file:
 
-| Failure class | Trigger (output pattern match) | Cooldown |
+| Failure class | Trigger (stderr tail pattern match — stdout is excluded so task output can't false-positive) | Cooldown |
 |---|---|---|
 | `auth` | unauthorized / invalid key / login required / 401 / 403 | 24h, status `unavailable` — needs human credential fix |
 | `quota_exceeded` | rate limit / quota / 429 / insufficient credits / 402 | exponential backoff 15m→6h cap |

@@ -215,7 +215,7 @@ Launch a Tier-A external subagent CLI (`cursor`, `kiro`, `agy`, `copilot`) headl
 
 **Output:** JSON summary on stdout — `backend`, `exit_code`, `failure_class`, `output_file`, `stderr_file`, `duration_s`, `dispatched`, `health` (updated backend_health entry). Raw agent output goes to `--output` (default `<worktree>/.subagent-<backend>-<epoch>.out`), stderr to `<output>.stderr`.
 
-**Exit codes:** `0` completed, `2` backend not installed, `3` backend in cooldown/unavailable, `4` bad args, `124` timeout, otherwise the CLI's own exit code.
+**Exit codes:** `0` completed, `1` CLI exited non-zero (non-timeout — the CLI's original code is in the JSON `exit_code` field), `2` backend not installed, `3` backend in cooldown/unavailable, `4` bad args, `124` timeout. Wrapper codes 2/3/4/124 never collide with the vendor CLI's exit code.
 
 **Failure handling:** a single `auth` failure → 24h cooldown + `unavailable` (needs human credential fix); `quota_exceeded`/`transient` → exponential backoff (15m→6h / 15m→1h caps); 3 consecutive failures → `unavailable`. Success resets to `healthy`. See "Multi-Backend Subagent Dispatch" in `../Skill.md`.
 

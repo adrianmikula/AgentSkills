@@ -14,17 +14,20 @@
 #
 # Exit codes:
 #   0  subagent completed (see JSON summary on stdout)
+#   1  subagent CLI exited non-zero for a non-timeout reason
+#      (the CLI's original exit code is in the JSON "exit_code" field)
 #   2  backend CLI not installed
 #   3  backend in cooldown/unavailable per state file (not dispatched)
 #   4  bad arguments / missing prompt file or worktree
 #   124 subagent timed out (also reported in JSON summary)
-#   other = the subagent CLI's own exit code
 #
 # The JSON summary on stdout is the contract for the orchestrator:
 #   {"backend","exit_code","failure_class","output_file","stderr_file",
 #    "duration_s","dispatched":true|false,"health":{...updated entry...}}
 #
-# Failure classification (scans captured output tail):
+# Failure classification (scans captured stderr tail only — vendor CLIs
+# surface auth/quota errors on stderr; matching stdout would false-positive
+# on task output that legitimately mentions HTTP codes, auth, or quotas):
 #   auth            -> cooldown 24h, status "unavailable", last_error "auth"
 #   quota_exceeded  -> exponential backoff 15m->30m->1h->2h->4h->6h(cap),
 #                      reason "rate_limited"/"quota_exceeded"
@@ -173,7 +176,7 @@ elif [ "$EXIT_CODE" -eq 124 ]; then
     FAILURE_CLASS="transient"   # timeout
     EXIT_CODE=124
 else
-    TAIL=$(tail -c 8000 "$OUTPUT" "$STDERR_FILE" 2>/dev/null)
+    TAIL=$(tail -c 8000 "$STDERR_FILE" 2>/dev/null)
     if echo "$TAIL" | grep -Eiq 'unauthorized|authentication required|not authenticated|invalid[ _-]?(api[ _-]?)?key|401|403|login required|please log ?in|credentials? (expired|invalid|missing)'; then
         FAILURE_CLASS="auth"
     elif echo "$TAIL" | grep -Eiq 'rate.?limit|quota|usage limit|too many requests|429|insufficient[ _-]?(credits|quota)|credits? exhausted|billing|payment required|402'; then
@@ -251,6 +254,12 @@ jq -nc \
       output_file:$output_file, stderr_file:$stderr_file,
       duration_s:$duration_s, dispatched:true, health:$health}'
 
-# Mirror the subagent CLI's exit code (124 on timeout) so callers can
-# distinguish success from failure without parsing the JSON summary.
-exit "$EXIT_CODE"
+# Map the CLI's exit code into the non-colliding wrapper range: 0 for a clean
+# CLI exit, 124 for timeout, 1 for any other non-zero CLI exit. Codes 2/3/4/124
+# are reserved for wrapper conditions above, so the raw CLI code is only
+# available via the JSON summary's "exit_code" field.
+case "$EXIT_CODE" in
+    0)   exit 0 ;;
+    124) exit 124 ;;
+    *)   exit 1 ;;
+esac
