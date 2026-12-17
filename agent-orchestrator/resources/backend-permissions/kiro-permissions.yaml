@@ -1,0 +1,88 @@
+# Kiro CLI permissions — install to ~/.kiro/settings/permissions.yaml
+# (user scope: applies to every project) or the workspace-scoped
+# ~/.kiro/workspace-roots/<hash>/permissions.yaml for this repo only.
+#
+# Capability rules: effect deny > ask > allow > evaluate.
+# match uses glob patterns: file paths for fs_*, command prefixes for shell,
+# server/tool names for mcp. See kiro.dev/docs/permissions.
+#
+# NOTE: --trust-all-tools (used by run-external-subagent.sh for unattended
+# runs) bypasses prompts, but `deny` rules still apply.
+
+rules:
+  # --- Credential / secret paths: never readable or writable ---
+  - capability: fs_read
+    match:
+      - "**/.git-credentials"
+      - "**/.env*"
+      - "**/*.pem"
+      - "**/*.key"
+      - "**/id_rsa*"
+      - "**/.ssh/**"
+      - "**/.aws/**"
+      - "**/.azure/**"
+      - "**/.gcp/**"
+      - "**/.kube/**"
+      - "**/.netrc"
+      - "**/.npmrc"
+      - "**/.pypirc"
+      - "/etc/shadow"
+      - "/etc/sudoers"
+    effect: deny
+
+  - capability: fs_write
+    match:
+      - "**/.git-credentials"
+      - "**/.env*"
+      - "**/*.pem"
+      - "**/*.key"
+      - "**/.ssh/**"
+      - "**/.aws/**"
+      - "**/.azure/**"
+      - "**/.gcp/**"
+      - "**/.kube/**"
+      - "/etc/**"
+    effect: deny
+
+  # --- Universal blacklist: destructive system commands ---
+  - capability: shell
+    match:
+      - "rm -rf *"
+      - "rm -fr *"
+      - "rm -r *"
+      - "rm -rf"
+      - "rm -fr"
+      - "rm -r"
+      - "dd *"
+      - "mkfs*"
+      - "fdisk*"
+      - "parted*"
+      - "shutdown*"
+      - "reboot*"
+      - "halt*"
+      - "poweroff*"
+    effect: deny
+
+  # --- Universal blacklist: risky git commands ---
+  - capability: shell
+    match:
+      - "git push --force*"
+      - "git push -f *"
+      - "git push -f"
+      - "git push --force-with-lease*"
+      - "git rebase*"
+      - "git reset --hard*"
+      - "git clean *"
+      - "git clean"
+      - "git branch -d *"
+      - "git branch -D *"
+    effect: deny
+
+  # Optional tightening (uncomment to deny all web fetch/search egress —
+  # breaks doc research, so off by default):
+  # - capability: web_fetch
+  #   match: ["*"]
+  #   effect: deny
+  # - capability: web_search
+  #   match: ["*"]
+  #   effect: deny

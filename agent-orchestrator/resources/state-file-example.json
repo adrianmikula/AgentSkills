@@ -88,6 +88,13 @@
     "recent_picks": ["agy", "kiro", "copilot", "agy", "kiro"],
     "note": "Written by provider-mix.sh plan (init-time probe); read by provider-mix.sh pick (spawn-time, state-only). weights sum to ~1 over eligible Tier-A backends (devin included — dispatched via run_subagent, not the wrapper; jules excluded as issue-level cloud-async); deficit-round-robin over recent_picks honors the ratio. Missing/stale (>24h) -> pick returns backend:null and orchestrator falls back to health-gate + preference order."
   },
+  "dispatch_policy": {
+    "agy": {"daily_budget": 20, "max_concurrent": 2},
+    "kiro": {"daily_budget": 30, "max_concurrent": 2},
+    "copilot": {"daily_budget": 20, "max_concurrent": 2},
+    "cursor": {"daily_budget": 10, "max_concurrent": 1},
+    "note": "Optional per-backend dispatch guardrails enforced by run-external-subagent.sh (exit 3 = do not dispatch). daily_budget counts today's 'external-subagent-dispatch' audit events in .orchestrator-events.log; max_concurrent counts active_subagents entries with status 'running'. Absent fields = unlimited (permissive default). Recommended values are examples — tune to actual quotas; see resources/threat-model.md."
+  },
   "pr_maintenance_agent": {
     "items": [
       {"type": "merge-conflict", "pr_number": 456},
