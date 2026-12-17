@@ -196,6 +196,21 @@ Probe Tier-A subagent backends (devin, cursor, kiro, agy, copilot, jules) for bi
 - `jq` installed
 - Individual backend probes degrade gracefully — missing binaries yield `installed: false`, never an error exit
 
+### provider-mix.sh
+Compute and apply the Tier-A provider selection ratio. Splits provider selection into a heavy init-time step and a light spawn-time step: `plan` probes all backends once (via `backend-health.sh`) and stores selection weights in the state file's `provider_mix` section; `pick` reads only the state file and chooses a backend by deficit-round-robin over the stored weights, honoring `backend_health` cooldowns that appeared since planning.
+
+**Usage:**
+```bash
+./provider-mix.sh plan [--state-file <path>]   # run once per orchestrator init/cycle
+./provider-mix.sh pick [--state-file <path>]   # run per external dispatch
+```
+
+**Weight model:** a backend is eligible when `installed`, `authed != "no"`, not `cooldown_active`, `status != "unavailable"`, and `cooldown_until` is absent or past. Weight = `quota_remaining_pct/100` when a quota probe reports one (clamped to [0.05, 1.0]); unknown-quota backends share equally (or take the mean of known weights). `pick` then selects by largest deficit (`weight * window − recent count`) over the last `PROVIDER_MIX_WINDOW` picks (default 10), breaking ties by `PROVIDER_PREFERENCE_ORDER` (default `agy,kiro,copilot,cursor`).
+
+**Output:** `plan` → `{mode:"plan", computed_at, weights, eligible}`; `pick` → `{backend, mode:"weighted"|"fallback"|"stale"|"none-eligible", ...}`. `backend:null` means fall back to the health-gate → preference-order policy. `provider_mix` older than `PROVIDER_MIX_MAX_AGE_H` hours (default 24, 0=never) is treated as stale.
+
+**Requirements:** `jq`; `plan` also needs `backend-health.sh` alongside.
+
 ### run-external-subagent.sh
 Launch a Tier-A external subagent CLI (`cursor`, `kiro`, `agy`, `copilot`) headless inside a worktree. Enforces `backend_health` cooldowns before dispatch (exit 3 = do not dispatch), runs the CLI's unattended headless mode, captures output, classifies failures (`auth`/`quota_exceeded`/`transient`/timeout), applies exponential-backoff cooldowns, and records the outcome back into `backend_health` in the state file.
 

@@ -29,10 +29,11 @@ Task:
    - Triage new/changed issues (code-actionable vs human-blocked); dispatch
      background subagents for code-actionable ones using worktrees under
      .worktrees/. Select the backend per the Multi-Backend Subagent Dispatch
-     rules: probe backend_health (resources/backend-health.sh), skip any
-     backend in cooldown/unavailable, prefer quota headroom + configured
-     preference order; launch non-Devin backends via
-     resources/run-external-subagent.sh
+     rules: run resources/provider-mix.sh plan ONCE at cycle start to refresh
+     provider_mix weights, then per dispatch run resources/provider-mix.sh
+     pick (state-only) and launch the chosen backend via
+     resources/run-external-subagent.sh; on backend:null fall back to the
+     health gate + preference order in Skill.md
    - Spawn PR-review subagents for unreviewed open PRs
    - Handle PR-health items (merge conflicts, failing checks, failed
      deployments) via the PR-maintenance flow

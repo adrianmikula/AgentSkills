@@ -470,12 +470,15 @@ Full install/auth/headless/quota notes per backend: `resources/external-agent-co
 
 ### Dispatch policy
 
-For each delegation, evaluate in order:
+Provider selection runs in two phases so spawn-time cost stays near zero:
 
-1. **Health gate**: run `resources/backend-health.sh` (or read the last snapshot). Never dispatch to a backend with `cooldown_active: true` or `status: "unavailable"` in `backend_health`.
-2. **Quota headroom**: prefer the backend with the most remaining quota for the task's expected size. Quota probes are best-effort — `unknown` is a valid state; treat unknown-conservatively and prefer backends with known-good quota when available.
-3. **Preference order**: among healthy backends, follow the configured order (e.g., `subagent_backend_order` in repo/agent config). Suggested default: `devin` → `agy` → `kiro` → `copilot` → `cursor` (paid quota last). The human tunes this to their actual subscriptions.
-4. **Fallback chain**: on backend failure, `run-external-subagent.sh` classifies the error and applies a cooldown; the orchestrator retries the dispatch on the next healthy backend in preference order. Never retry a backend in cooldown — the fallback chain always terminates at "notify human via Slack", not "retry forever".
+1. **Init-time planning (once per orchestrator start / wake-up cycle)**: run `resources/provider-mix.sh plan`. It probes all Tier-A backends once via `backend-health.sh`, computes a selection weight per eligible backend (quota headroom when known, equal shares otherwise), and stores the ratio in the state file's `provider_mix` section. Never probe per-dispatch.
+2. **Spawn-time pick (per delegation, state-only)**: run `resources/provider-mix.sh pick`. It reads `provider_mix` + `backend_health` cooldowns (no probing), selects a backend by deficit-round-robin over the stored weights so the ratio is honored across a window of picks rather than per-roll, records the pick in `provider_mix.recent_picks`, and emits JSON. `backend:null` (`mode:"fallback"`/`"stale"`/`"none-eligible"`) means `provider_mix` is missing, stale (>24h), or every weighted backend entered cooldown since planning — fall back to the health gate below.
+3. **Health gate (fallback path)**: never dispatch to a backend with `cooldown_active: true` or `status: "unavailable"` in `backend_health`.
+4. **Preference order (fallback path)**: among healthy backends, follow the configured order (e.g., `subagent_backend_order` in repo/agent config). Suggested default: `devin` → `agy` → `kiro` → `copilot` → `cursor` (paid quota last). The human tunes this to their actual subscriptions.
+5. **Fallback chain**: on backend failure, `run-external-subagent.sh` classifies the error and applies a cooldown; the orchestrator retries the dispatch on the next pick (re-run `pick` — it re-checks cooldowns — or the next backend in preference order on the fallback path). Never retry a backend in cooldown — the fallback chain always terminates at "notify human via Slack", not "retry forever".
+
+`devin` (run_subagent profiles / `devin -p`) is the baseline platform and is not part of `provider_mix` — the ratio governs external Tier-A backends (`cursor`, `kiro`, `agy`, `copilot`) only. `jules` remains issue-level cloud-async dispatch, outside the ratio.
 
 ### Backend health registry (circuit breaker)
 
@@ -521,6 +524,7 @@ Maintain a single persistent state file (e.g., `.orchestrator-state.json`) so a 
 
 - **`active_subagents`**: Running issue subagents — issue number, branch, worktree path, `backend` (`devin`/`cursor`/`kiro`/`agy`/`copilot`/`jules`), start time, status (`running`/`blocked`), last check, `blocked_on` (pending-decision id) when awaiting a human decision
 - **`backend_health`**: Per-backend dispatch health — status, quota snapshot, consecutive failures, cooldown_until, last success/failure, last error class. Maintained by `run-external-subagent.sh` and `backend-health.sh`; see "Multi-Backend Subagent Dispatch"
+- **`provider_mix`**: Init-time provider selection ratio — `computed_at`, `weights` (per eligible external backend, sum ~1), `eligible`, `recent_picks`. Written by `provider-mix.sh plan`, consumed by `provider-mix.sh pick`; stale (>24h) or missing entries trigger the health-gate fallback
 - **`pending_human_decisions`**: Open and recently resolved human-decision escalations — id, type (`issue-triage`/`subagent-escalation`/`pr-comment`), issue/PR numbers, the decision, options, recommendation, raised_by/at, status (`awaiting-human`/`answered`/`applied`/`obsolete`), human_answer/answered_at/applied_via
 - **`pr_maintenance_agent`**: The single PR-maintenance subagent — assigned items, blocked items, status, last check
 - **`open_issues`**: Snapshot of open issues from the last issue poll — number, title, labels, status (`open`/`dispatched`/`deferred`/`blocked`), assigned-subagent flag, dependency blockers
