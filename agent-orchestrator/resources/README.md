@@ -177,6 +177,52 @@ ORCHESTRATOR_WAKEUP=1 ./long-running-orchestrator.sh adrianmikula AgentSkills 60
 - Maintains state file for active subagents and the PR-maintenance agent
 - Graceful shutdown on Ctrl+C
 
+### backend-health.sh
+Probe Tier-A subagent backends (devin, cursor, kiro, agy, copilot, jules) for binary presence, auth signals, and cooldown state, and emit a JSON snapshot. Read-only: never mutates state, never reads credential values, never calls quota APIs.
+
+**Usage:**
+```bash
+./backend-health.sh [state-file]
+```
+
+**Example:**
+```bash
+./backend-health.sh .orchestrator-state.json | jq '.backends.kiro'
+```
+
+**Output:** `{"probed_at": ..., "backends": {"<name>": {tier, installed, binary, authed, auth_evidence, quota_status, cooldown_active, state}}}`. `authed` is `yes`/`no`/`unknown`; `cooldown_active` is computed from the state file's `backend_health` entries (`cooldown_until` in the future or `status: "unavailable"`).
+
+**Requirements:**
+- `jq` installed
+- Individual backend probes degrade gracefully — missing binaries yield `installed: false`, never an error exit
+
+### run-external-subagent.sh
+Launch a Tier-A external subagent CLI (`cursor`, `kiro`, `agy`, `copilot`) headless inside a worktree. Enforces `backend_health` cooldowns before dispatch (exit 3 = do not dispatch), runs the CLI's unattended headless mode, captures output, classifies failures (`auth`/`quota_exceeded`/`transient`/timeout), applies exponential-backoff cooldowns, and records the outcome back into `backend_health` in the state file.
+
+**Usage:**
+```bash
+./run-external-subagent.sh --backend <cursor|kiro|agy|copilot> \
+    --worktree <path> --prompt-file <file> \
+    [--model <model>] [--timeout <seconds>] [--output <file>] \
+    [--state-file <path>] [--extra-args "<args>"]
+```
+
+**Example:**
+```bash
+./run-external-subagent.sh --backend agy --worktree .worktrees/issue-46 \
+    --prompt-file /tmp/prompt-46.md --timeout 1800
+```
+
+**Output:** JSON summary on stdout — `backend`, `exit_code`, `failure_class`, `output_file`, `stderr_file`, `duration_s`, `dispatched`, `health` (updated backend_health entry). Raw agent output goes to `--output` (default `<worktree>/.subagent-<backend>-<epoch>.out`), stderr to `<output>.stderr`.
+
+**Exit codes:** `0` completed, `2` backend not installed, `3` backend in cooldown/unavailable, `4` bad args, `124` timeout, otherwise the CLI's own exit code.
+
+**Failure handling:** a single `auth` failure → 24h cooldown + `unavailable` (needs human credential fix); `quota_exceeded`/`transient` → exponential backoff (15m→6h / 15m→1h caps); 3 consecutive failures → `unavailable`. Success resets to `healthy`. See "Multi-Backend Subagent Dispatch" in `../Skill.md`.
+
+**Requirements:**
+- `jq` and `timeout` (coreutils) installed
+- The backend CLI installed and authenticated — see `external-agent-configs.md`
+
 ### cycle-prompt.txt
 Prompt template for the stateless orchestrator cycle invoked by `long-running-orchestrator.sh` when `ORCHESTRATOR_WAKEUP=1`. The script substitutes `{{OWNER}}`, `{{REPO}}`, and `{{REPO_ROOT}}` into a temp file and passes it to `devin -p --prompt-file`. The cycle reads the state file and event log (its memory), reconciles against live GitHub, acts on all pending work per the skill, updates state/log on every action, and exits — or exits immediately if nothing needs doing.
 
@@ -277,6 +323,9 @@ Complete example of an orchestrator session showing:
 - Execution planning
 - Subagent spawning and monitoring
 
+### external-agent-configs.md
+Setup and configuration notes for Tier-A external subagent backends (Cursor Agent CLI, Kiro CLI, Antigravity `agy`, GitHub Copilot CLI) plus the Jules cloud-async path: install commands, auth flows (incl. headless device-code/URL flows), headless invocation flags, unattended-permission guidance, quota signals and their limits, and a supply-chain note requiring pinned versions + human-approved upgrades for closed-source vendor binaries. Also documents the `backend_health` failure classes/cooldowns and how to add a new backend.
+
 ### state-file-example.json
 Example state file format for reconstructing full orchestration context on session start/restart:
 - Active subagents: issue number, branch name, worktree path, start time, status, last check timestamp
@@ -291,6 +340,8 @@ Example state file format for reconstructing full orchestration context on sessi
 - Worktree inventory: path, branch, linked issue, purpose, last-seen timestamp
 - Disk headroom: available GB, warn-below threshold, last check
 - Human-blocked items: type, PR/issue number, reason, detail, since, escalation channel
+- `active_subagents` entries record the dispatch `backend` (devin/cursor/kiro/agy/copilot/jules)
+- `backend_health`: per-backend dispatch health for Tier-A backends — status, quota snapshot, consecutive failures, cooldown_until, last success/failure/error; maintained by `run-external-subagent.sh` and probed by `backend-health.sh`
 - `pending_human_decisions`: open/resolved human-decision escalations (id, type, issue/PR, decision, options, recommendation, status, answer/applied_via)
 - Last poll, PR-health-poll, and unreviewed-PRs-poll timestamps
 - Wake-up timestamps: `last_wakeup_invoked` (each `devin -p` cycle start) and `last_successful_cycle` (cycle exit 0) — a growing gap means cycles are failing while the poller stays alive

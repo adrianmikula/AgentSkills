@@ -4,6 +4,7 @@
       "issue_number": 123,
       "branch_name": "feature/issue-123-description",
       "worktree_path": "/path/to/worktree",
+      "backend": "devin",
       "start_time": "2026-11-09T12:00:00Z",
       "status": "running",
       "last_check": "2026-11-09T12:05:00Z"
@@ -12,12 +13,74 @@
       "issue_number": 46,
       "branch_name": "feature/issue-46-docs-drift",
       "worktree_path": "/path/to/worktree-46",
+      "backend": "agy",
       "start_time": "2026-11-09T12:30:00Z",
       "status": "blocked",
       "last_check": "2026-11-09T12:40:00Z",
       "blocked_on": "dec-2026-11-09-001"
     }
   ],
+  "backend_health": {
+    "devin": {
+      "status": "healthy",
+      "quota_remaining_pct": 62,
+      "quota_reset_at": "2026-12-01T00:00:00Z",
+      "consecutive_failures": 0,
+      "cooldown_until": null,
+      "last_success_at": "2026-11-09T12:00:00Z",
+      "last_failure_at": null,
+      "last_error": null,
+      "probed_at": "2026-11-09T12:00:00Z"
+    },
+    "cursor": {
+      "status": "unknown",
+      "note": "no official quota API; tracking invocations only",
+      "consecutive_failures": 0,
+      "cooldown_until": null,
+      "last_success_at": "2026-11-08T09:00:00Z",
+      "last_failure_at": null,
+      "last_error": null,
+      "probed_at": "2026-11-09T12:00:00Z"
+    },
+    "kiro": {
+      "status": "degraded",
+      "quota_remaining_pct": 18,
+      "consecutive_failures": 2,
+      "cooldown_until": "2026-11-09T13:00:00Z",
+      "last_success_at": "2026-11-08T15:00:00Z",
+      "last_failure_at": "2026-11-09T11:55:00Z",
+      "last_error": {"class": "quota_exceeded", "snippet": "429 too many requests"},
+      "probed_at": "2026-11-09T12:00:00Z"
+    },
+    "agy": {
+      "status": "healthy",
+      "consecutive_failures": 0,
+      "cooldown_until": null,
+      "last_success_at": "2026-11-09T12:30:00Z",
+      "last_failure_at": null,
+      "last_error": null,
+      "probed_at": "2026-11-09T12:30:00Z"
+    },
+    "copilot": {
+      "status": "unknown",
+      "consecutive_failures": 0,
+      "cooldown_until": null,
+      "last_success_at": null,
+      "last_failure_at": null,
+      "last_error": null,
+      "probed_at": "2026-11-09T12:00:00Z"
+    },
+    "jules": {
+      "status": "unknown",
+      "note": "cloud-async path; dispatched at issue level, not via run-external-subagent.sh",
+      "consecutive_failures": 0,
+      "cooldown_until": null,
+      "last_success_at": null,
+      "last_failure_at": null,
+      "last_error": null,
+      "probed_at": "2026-11-09T12:00:00Z"
+    }
+  },
   "pr_maintenance_agent": {
     "items": [
       {"type": "merge-conflict", "pr_number": 456},

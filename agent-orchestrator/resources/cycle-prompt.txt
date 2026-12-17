@@ -10,9 +10,9 @@ Memory (read first, in this order):
 1. .orchestrator-state.json — current orchestration state: active_subagents,
    pr_maintenance_agent, pr_review_agent, reviewed_prs, open_issues,
    in_flight_prs, merge_cleanup_actions, resolved_items, worktree_inventory,
-   disk_headroom, human_blocked, last_poll, last_pr_health_poll,
-   last_unreviewed_prs_poll, last_wakeup_invoked, last_successful_cycle.
-   Treat every entry as possibly stale.
+   disk_headroom, human_blocked, backend_health, last_poll,
+   last_pr_health_poll, last_unreviewed_prs_poll, last_wakeup_invoked,
+   last_successful_cycle. Treat every entry as possibly stale.
 2. .orchestrator-events.log — append-only JSON Lines history of detections,
    actions, and errors ("what happened while nobody was watching").
 3. Latest poller snapshots: .issue-snapshot.json, .pr-health.json,
@@ -28,7 +28,11 @@ Task:
 2. Process all pending work per the agent-orchestrator skill:
    - Triage new/changed issues (code-actionable vs human-blocked); dispatch
      background subagents for code-actionable ones using worktrees under
-     .worktrees/
+     .worktrees/. Select the backend per the Multi-Backend Subagent Dispatch
+     rules: probe backend_health (resources/backend-health.sh), skip any
+     backend in cooldown/unavailable, prefer quota headroom + configured
+     preference order; launch non-Devin backends via
+     resources/run-external-subagent.sh
    - Spawn PR-review subagents for unreviewed open PRs
    - Handle PR-health items (merge conflicts, failing checks, failed
      deployments) via the PR-maintenance flow
