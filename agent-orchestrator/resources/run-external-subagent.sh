@@ -88,7 +88,8 @@ EPOCH=$(date -u +%s)
 resolve_bin() {
     case "$1" in
         cursor)  if command -v agent &>/dev/null; then echo agent; elif command -v cursor-agent &>/dev/null; then echo cursor-agent; fi ;;
-        kiro)    if command -v kiro-cli &>/dev/null; then echo kiro-cli; elif command -v kiro &>/dev/null; then echo kiro; fi ;;
+        # Only kiro-cli: bare `kiro` is the Kiro IDE launcher, not the agent CLI.
+        kiro)    if command -v kiro-cli &>/dev/null; then echo kiro-cli; fi ;;
         agy)     if command -v agy &>/dev/null; then echo agy; fi ;;
         copilot) if command -v copilot &>/dev/null; then echo copilot; fi ;;
     esac

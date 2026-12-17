@@ -117,8 +117,9 @@ CURSOR=$(emit_backend "cursor" "A" "$cursor_installed" "$cursor_bin" "$cursor_au
 
 # --- Kiro CLI ---
 kiro_bin=""
-if have_cmd kiro-cli; then kiro_bin="kiro-cli"
-elif have_cmd kiro; then kiro_bin="kiro"; fi
+# Only kiro-cli counts: bare `kiro` is the Kiro IDE launcher, not the agent
+# CLI — treating it as installed produces false-positive dispatches.
+if have_cmd kiro-cli; then kiro_bin="kiro-cli"; fi
 kiro_installed=false; [ -n "$kiro_bin" ] && kiro_installed=true
 kiro_authed="no"; kiro_evidence='[]'
 if [ -n "${KIRO_API_KEY:-}" ]; then
