@@ -91,6 +91,7 @@ Default to free operations:
 - Use free Devin models unless task is high-value or high-priority
 - Prefer slower, free execution over faster, paid execution
 - Only escalate to paid models when explicitly justified
+- **Multi-backend dispatch**: subagents are not limited to Devin — the orchestrator selects among all healthy Tier-A backends (Devin, Cursor, Kiro, Antigravity, Copilot; Jules for cloud-async issue work) based on quota headroom and cost policy. See "Multi-Backend Subagent Dispatch" below
 - **Cloud agent rationing**: Default to local agents. Only use cloud agents for:
   - Urgent tasks requiring faster completion
   - Tasks that exceed local resource constraints (RAM, disk)
@@ -318,7 +319,8 @@ For each task or batch:
    - **Cloud agent**: Only for urgent tasks, resource-constrained scenarios, or when local agents are unavailable
    - **Sequential processing**: If resources would be exhausted by parallel execution
 4. **Limit concurrency**: Set a safe maximum (e.g., 2-3 local subagents max) based on hardware
-5. **Prepare approved commands**:
+5. **Select the subagent backend** (see "Multi-Backend Subagent Dispatch"): probe backend health, pick the healthiest/quota-richest Tier-A platform per the configured preference order, and record the choice in the state file
+6. **Prepare approved commands**:
    - Identify common commands needed for this task type (git, npm/yarn/pnpm, build tools, test runners)
    - Create an approved commands list for the subagent
    - Include in the subagent prompt
@@ -340,8 +342,8 @@ For each task:
    - Create an approved commands list for the subagent
    - Include in the subagent prompt
    - The approved commands list is managed by the human; orchestrator does not modify it
-4. **Launch subagent** with a refined prompt (see Subagent Prompt Template below)
-5. **Track subagent state**: Add to active subagent list with issue number, branch name, and start time
+4. **Launch subagent** with a refined prompt (see Subagent Prompt Template below). For non-Devin backends, launch via `resources/run-external-subagent.sh --backend <cursor|kiro|agy|copilot> --worktree <path> --prompt-file <file>`; for Devin, use `run_subagent` with the appropriate profile. Record the backend in `active_subagents`
+5. **Track subagent state**: Add to active subagent list with issue number, branch name, backend, and start time
 6. **Notify via Slack**: "Started work on issue #123: [title]"
 7. **Monitor execution**:
    - If subagent asks clarifying questions, surface to human via Slack
@@ -449,13 +451,80 @@ Workflow:
 
 ---
 
+## Multi-Backend Subagent Dispatch
+
+Subagent work is not limited to Devin. The orchestrator maintains a catalog of **Tier-A backends** — full subagents that receive the same prompt template and Decision Boundaries as Devin subagents and may handle decision-bearing work — and selects among them per dispatch based on health and quota.
+
+### Tier-A backend catalog
+
+| Backend | Invocation | Setup notes |
+|---------|-----------|-------------|
+| `devin` | `run_subagent` profiles / `devin -p` | baseline; see `resources/agent-profiles/` |
+| `cursor` | `agent -p` headless via `run-external-subagent.sh` | Cursor subscription quota; no official quota probe |
+| `kiro` | `kiro-cli chat --no-interactive` via wrapper | free tier or `KIRO_API_KEY` (paid plans) |
+| `agy` | `agy -p` headless via wrapper | Antigravity free weekly quota; Google's Gemini CLI successor |
+| `copilot` | `copilot -p` headless via wrapper | Copilot Free monthly AI credits or paid plan |
+| `jules` | Jules Tools CLI / REST API / `jules` issue label | **cloud-async only** — opens its own PRs; dispatch at issue level, never inside a worktree |
+
+Full install/auth/headless/quota notes per backend: `resources/external-agent-configs.md`.
+
+### Dispatch policy
+
+Provider selection runs in two phases so spawn-time cost stays near zero:
+
+1. **Init-time planning (once per orchestrator start / wake-up cycle)**: run `resources/provider-mix.sh plan`. It probes all Tier-A backends once via `backend-health.sh`, computes a selection weight per eligible backend (quota headroom when known, equal shares otherwise), and stores the ratio in the state file's `provider_mix` section. Never probe per-dispatch.
+2. **Spawn-time pick (per delegation, state-only)**: run `resources/provider-mix.sh pick`. It reads `provider_mix` + `backend_health` cooldowns (no probing), selects a backend by deficit-round-robin over the stored weights so the ratio is honored across a window of picks rather than per-roll, records the pick in `provider_mix.recent_picks`, and emits JSON. `backend:null` (`mode:"fallback"`/`"stale"`/`"none-eligible"`) means `provider_mix` is missing, stale (>24h), or every weighted backend entered cooldown since planning — fall back to the health gate below.
+3. **Health gate (fallback path)**: never dispatch to a backend with `cooldown_active: true` or `status: "unavailable"` in `backend_health`.
+4. **Preference order (fallback path)**: among healthy backends, follow the configured order (e.g., `subagent_backend_order` in repo/agent config). Suggested default: `devin` → `agy` → `kiro` → `copilot` → `cursor` (paid quota last). The human tunes this to their actual subscriptions.
+5. **Fallback chain**: on backend failure, `run-external-subagent.sh` classifies the error and applies a cooldown; the orchestrator retries the dispatch on the next pick (re-run `pick` — it re-checks cooldowns — or the next backend in preference order on the fallback path). Never retry a backend in cooldown — the fallback chain always terminates at "notify human via Slack", not "retry forever".
+
+`provider_mix` covers all Tier-A backends including `devin` — `pick` may return `devin`, in which case dispatch via `run_subagent` profiles / `devin -p` instead of `run-external-subagent.sh` (which only wraps `cursor`, `kiro`, `agy`, `copilot`). Because the `devin` CLI binary is not required for `run_subagent`-based dispatch, `plan` skips devin's installed/authed probe gates and honors only cooldown/unavailable state. `jules` remains issue-level cloud-async dispatch, outside the ratio.
+
+### Backend health registry (circuit breaker)
+
+`backend_health` in the state file is the orchestrator's memory of which backends work right now. `run-external-subagent.sh` maintains it automatically; `backend-health.sh` produces read-only live probes the orchestrator merges in.
+
+Per-backend fields: `status` (`healthy`/`degraded`/`unavailable`/`unknown`), `quota_remaining_pct`, `quota_reset_at`, `consecutive_failures`, `cooldown_until`, `last_success_at`, `last_failure_at`, `last_error` (`{class, snippet}`), `probed_at`.
+
+Failure classes and cooldowns:
+
+| Class | Meaning | Response |
+|-------|---------|----------|
+| `auth` | missing/expired credentials | 24h cooldown, `unavailable`, escalate to human via Slack |
+| `quota_exceeded` | rate limit / quota / 402/429 | exponential backoff 15m→6h cap; record `quota_reset_at` when known |
+| `transient` | timeout / other non-zero exit | exponential backoff 15m→1h cap |
+| `task_failure` | backend ran fine, task failed | do NOT penalize backend health; fall to next backend or re-scope |
+
+Rules: 3 consecutive failures → `unavailable`; a single `auth` or `quota_exceeded` → immediate cooldown. After `cooldown_until` passes the next dispatch is a probe — success resets to `healthy`, failure re-applies backoff. Quota exhaustion is expected and temporary; never treat it as a broken backend.
+
+### External backend invocation
+
+Use `resources/run-external-subagent.sh` for `cursor`, `kiro`, `agy`, and `copilot`:
+
+```bash
+./run-external-subagent.sh --backend <name> --worktree <path> \
+    --prompt-file <rendered-prompt> [--model <m>] [--timeout <s>]
+```
+
+- Re-checks `backend_health` cooldowns before launching (exit 3 = do not dispatch)
+- Runs the CLI's headless mode inside the worktree with unattended-write flags appropriate to that backend (`--force --sandbox` for Cursor, `--trust-all-tools` for Kiro, etc.)
+- Emits a JSON summary on stdout: `exit_code`, `failure_class`, `output_file`, `stderr_file`, `duration_s`, updated `health` entry
+- Writes the agent's raw output to `--output` (default `<worktree>/.subagent-<backend>-<epoch>.out`) and stderr to `<output>.stderr`
+- Updates `backend_health.<backend>` in the state file on every run
+
+The prompt file is the rendered `subagent-prompt-template.md` — external backends get identical scope constraints, approved commands, auth recipe, decision boundaries, and failure conditions as Devin subagents. Git/PR auth inside the worktree uses the same `~/.git-credentials` recipe; each backend's own vendor auth is separate and documented in `external-agent-configs.md`.
+
+---
+
 ## State Management
 
 ### State File Schema
 
 Maintain a single persistent state file (e.g., `.orchestrator-state.json`) so a new or restarted session can reconstruct full orchestration context without relying on chat memory. See `resources/state-file-example.json` for the format. The state file is the source of truth; the example file documents every supported section:
 
-- **`active_subagents`**: Running issue subagents — issue number, branch, worktree path, start time, status (`running`/`blocked`), last check, `blocked_on` (pending-decision id) when awaiting a human decision
+- **`active_subagents`**: Running issue subagents — issue number, branch, worktree path, `backend` (`devin`/`cursor`/`kiro`/`agy`/`copilot`/`jules`), start time, status (`running`/`blocked`), last check, `blocked_on` (pending-decision id) when awaiting a human decision
+- **`backend_health`**: Per-backend dispatch health — status, quota snapshot, consecutive failures, cooldown_until, last success/failure, last error class. Maintained by `run-external-subagent.sh` and `backend-health.sh`; see "Multi-Backend Subagent Dispatch"
+- **`provider_mix`**: Init-time provider selection ratio — `computed_at`, `weights` (per eligible external backend, sum ~1), `eligible`, `recent_picks`. Written by `provider-mix.sh plan`, consumed by `provider-mix.sh pick`; stale (>24h) or missing entries trigger the health-gate fallback
 - **`pending_human_decisions`**: Open and recently resolved human-decision escalations — id, type (`issue-triage`/`subagent-escalation`/`pr-comment`), issue/PR numbers, the decision, options, recommendation, raised_by/at, status (`awaiting-human`/`answered`/`applied`/`obsolete`), human_answer/answered_at/applied_via
 - **`pr_maintenance_agent`**: The single PR-maintenance subagent — assigned items, blocked items, status, last check
 - **`open_issues`**: Snapshot of open issues from the last issue poll — number, title, labels, status (`open`/`dispatched`/`deferred`/`blocked`), assigned-subagent flag, dependency blockers
@@ -604,6 +673,8 @@ For Medium/High impact tasks:
 
 If a subagent fails (per the failure conditions in the prompt template):
 
+0. **External backend failures**: when the failure came from a `run-external-subagent.sh` dispatch, the wrapper has already classified it (`auth`/`quota_exceeded`/`transient`) and applied a `backend_health` cooldown — do NOT retry that backend until `cooldown_until`; dispatch the same work to the next healthy backend in preference order instead. `auth` failures additionally need a human to fix credentials (Slack alert).
+
 1. **Capture error logs**
 2. **Diagnose the failure**:
    - Resource exhaustion (disk, RAM)?
@@ -677,6 +748,7 @@ When orchestrator completes a session:
 - [ ] Worktrees are cleaned up after merge
 - [ ] Dependency graph was respected
 - [ ] Free models were used by default
+- [ ] Subagent dispatch respected `backend_health` cooldowns and the configured backend preference order
 
 ---
 
