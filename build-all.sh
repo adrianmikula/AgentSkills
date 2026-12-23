@@ -54,6 +54,33 @@ for dir in "${SKILL_DIRS[@]}"; do
 done
 
 echo ""
+echo "=== Validating City Risk Landscape headings used by Current Threats ==="
+CURRENT_THREATS_VIEW="${SCRIPT_DIR}/ai-era-vulnerability-scanner/resources/current-threats-view.md"
+CITY_RISK_HEADINGS=(
+  "Skill.md|Active CVEs"
+  "Skill.md|Industry Attack Patterns"
+  "Skill.md|Local Breach Examples"
+  "resources/data-sources.md|Active WordPress/WooCommerce CVEs"
+  "resources/data-sources.md|Industry Attack Patterns"
+  "resources/data-sources.md|Recent Exploit Count by Sector"
+)
+for entry in "${CITY_RISK_HEADINGS[@]}"; do
+  file="${entry%%|*}"
+  heading="${entry#*|}"
+  # Ignores section letters and numbers, so reordering sections is safe
+  if ! grep -qE "^#+ ([A-Z0-9]+\. )?${heading}( \(.*\))?$" "${SCRIPT_DIR}/city-risk-landscape/${file}"; then
+    echo "ERROR: city-risk-landscape/${file} has no heading '${heading}'" >&2
+    echo "  Update ${CURRENT_THREATS_VIEW} and this list to match" >&2
+    exit 1
+  fi
+  if ! grep "\`${file}\`:" "${CURRENT_THREATS_VIEW}" | grep -qF "**${heading}**"; then
+    echo "ERROR: ${CURRENT_THREATS_VIEW} does not reference '${heading}' in ${file}" >&2
+    exit 1
+  fi
+  echo "  OK: ${file} - ${heading}"
+done
+
+echo ""
 echo "=== Setting up multi-agent symlinks ==="
 for dir in "${SKILL_DIRS[@]}"; do
   bash "${SCRIPT_DIR}/scripts/setup-agent-links.sh" "${dir}"
