@@ -51,3 +51,6 @@ node_modules/
 
 # dev-level-up local tech-stack scope state (never commit)
 .tech-stack/
+
+# future-vulnerability-map local graph state and exports (never commit)
+.future-vulnerability-map/

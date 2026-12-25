@@ -11,6 +11,12 @@
       "version": "1.0.0"
     },
     {
+      "name": "future-vulnerability-map",
+      "source": "./future-vulnerability-map",
+      "description": "Build and maintain a local knowledge graph of pre-AI, AI-era, and extrapolated future vulnerabilities with dependency edges, attainment criteria, technology doubling metrics, estimated unlock dates, systemic hard-to-weak risk detection, and interactive HTML visualisations.",
+      "version": "1.0.0"
+    },
+    {
       "name": "business-outreach-generator",
       "source": "./business-outreach-generator",
       "description": "Generate targeted security outreach emails or LinkedIn messages for small businesses. Uses conditional logic to select the outreach channel, localise content, and inject geo-specific breach examples.",
