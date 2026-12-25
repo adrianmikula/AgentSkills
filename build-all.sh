@@ -4,6 +4,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SKILL_DIRS=(
   "ai-era-vulnerability-scanner"
+  "future-vulnerability-map"
   "business-outreach-generator"
   "cognitive-sustainability"
   "dev-level-up"
