@@ -13,7 +13,7 @@
     {
       "name": "future-vulnerability-map",
       "source": "./future-vulnerability-map",
-      "description": "Build and maintain a local knowledge graph of pre-AI, AI-era, and extrapolated future vulnerabilities with dependency edges, attainment criteria, technology doubling metrics, estimated unlock dates, systemic hard-to-weak risk detection, and interactive HTML visualisations.",
+      "description": "Build and maintain a local knowledge graph of pre-AI, AI-era, and extrapolated future vulnerabilities with dependency edges, attainment criteria, defensive maturity/adoption/difficulty tracking, technology doubling metrics, estimated unlock dates, systemic risk detection, and interactive HTML visualisations.",
       "version": "1.0.0"
     },
     {
