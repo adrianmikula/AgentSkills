@@ -6,7 +6,7 @@ A collection of Claude plugins and skills for AI-assisted security, outreach, an
 
 | Plugin | Description |
 |--------|-------------|
-| **AI-Era Vulnerability Scanner** | Scan repositories and public-facing websites for AI-era security vulnerabilities. |
+| **AI-Era Vulnerability Scanner** | Scan repositories, public-facing websites, and local networks (non-aggressively) for AI-era security vulnerabilities. |
 | **Future Vulnerability Map** | Build a local graph of pre-AI, AI-era, and extrapolated future vulnerabilities with dependency edges, attainment criteria, defensive maturity/adoption/difficulty tracking, technology metrics, unlock estimates, systemic risk detection, and interactive HTML maps. |
 | **Business Outreach Generator** | Generate targeted security outreach emails, LinkedIn messages, or phone scripts for small businesses and engineering teams. |
 | **Cognitive Sustainability** | Preserve human decision authority and conceptual understanding during AI-assisted development. |
