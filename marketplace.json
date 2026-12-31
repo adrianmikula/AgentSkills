@@ -7,7 +7,7 @@
     {
       "name": "ai-era-vulnerability-scanner",
       "source": "./ai-era-vulnerability-scanner",
-      "description": "Scan a code repository or public-facing website for AI-era security vulnerabilities: supply chain risks, CI/CD misconfigs, zero-trust gaps, secrets sprawl, crypto-agility, LLM/MCP guardrail absence, and observable production weaknesses. Not a CVE scanner.",
+      "description": "Scan a code repository, public-facing website, or local network (non-aggressively) for AI-era security vulnerabilities: supply chain risks, CI/CD misconfigs, zero-trust gaps, secrets sprawl, crypto-agility, LLM/MCP guardrail absence, observable production weaknesses, and local network hardening gaps. Not a CVE scanner.",
       "version": "1.0.0"
     },
     {
